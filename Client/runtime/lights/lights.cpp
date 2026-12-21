@@ -220,6 +220,18 @@ void show(const integration::LightOrder& order) {
   say("LIGHTS light %u shown", order.id);
 }
 
+void refresh_one(const Shown& light) {
+  void* carrier = props::entity::find(light.name);
+  if (!carrier || light.parent) {
+    return;
+  }
+  const float identity[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+  const auto& at = light.order.position;
+  const float nudged[3] = {at[0], at[1], at[2] + 0.01f};
+  props::entity::place_in_world(carrier, nudged, identity);
+  props::entity::place_in_world(carrier, at.data(), identity);
+}
+
 void change(const integration::LightOrder& order) {
   const auto found = shown.find(order.id);
   if (found == shown.end()) {
@@ -326,6 +338,18 @@ void apply(const integration::LightOrder& order) {
     case integration::LightKind::Destroy:
       remove(order.id);
       break;
+  }
+}
+
+void refresh_near(const float center[3], float radius) {
+  for (const auto& [id, light] : shown) {
+    const auto& at = light.order.position;
+    const float dx = at[0] - center[0];
+    const float dy = at[1] - center[1];
+    const float dz = at[2] - center[2];
+    if (dx * dx + dy * dy + dz * dz <= radius * radius) {
+      refresh_one(light);
+    }
   }
 }
 
