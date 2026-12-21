@@ -19,8 +19,12 @@ if(KCD2S_BUILD_TESTS)
     SOURCES campaign/tests/script_blocks_test.cpp)
   kcd2s_add_test(NAME runtime.kettles TARGET test_runtime_kettles
     SOURCES inventory/tests/kettles_test.cpp inventory/kettles.cpp)
+  kcd2s_add_test(NAME runtime.worn_item_aging TARGET test_runtime_worn_item_aging
+    SOURCES inventory/tests/worn_item_aging_test.cpp)
   kcd2s_add_test(NAME runtime.npc_combat_mode TARGET test_runtime_npc_combat_mode
     SOURCES npcs/combat_mode_test.cpp)
+  kcd2s_add_test(NAME runtime.npc_ui_restore TARGET test_runtime_npc_ui_restore
+    SOURCES npcs/npc_ui_restore_test.cpp)
   kcd2s_add_test(NAME runtime.package_manifest TARGET test_runtime_package_manifest
     SOURCES dev_tools/launch/tests/package_manifest_test.cpp dev_tools/launch/package_manifest.cpp)
   kcd2s_add_test(NAME runtime.store_copy TARGET test_runtime_store_copy
@@ -42,6 +46,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES replicas/lod_budget_queue_test.cpp)
   kcd2s_add_test(NAME runtime.movement_listeners TARGET test_runtime_movement_listeners
     SOURCES npcs/movement_listeners_test.cpp)
+  kcd2s_add_test(NAME runtime.transform_subscriptions TARGET test_runtime_transform_subscriptions
+    SOURCES replicas/transform_subscriptions_test.cpp)
   kcd2s_add_test(NAME runtime.replica_drift TARGET test_runtime_replica_drift
     SOURCES replicas/replica_drift_test.cpp)
   kcd2s_add_test(NAME runtime.ladder_hold TARGET test_runtime_ladder_hold
@@ -60,6 +66,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES ../ui/web/tests/frame_slots_test.cpp)
   kcd2s_add_test(NAME runtime.web_key_tracker TARGET test_runtime_web_key_tracker
     SOURCES ../ui/web/tests/key_tracker_test.cpp)
+  kcd2s_add_test(NAME runtime.creator_stage TARGET test_runtime_creator_stage
+    SOURCES character_creator/tests/creator_stage_test.cpp LIBS kcd2s::sdk)
   kcd2s_add_test(NAME runtime.world_texture_match TARGET test_runtime_world_texture_match
     SOURCES render/tests/world_texture_match_test.cpp)
   kcd2s_add_test(NAME runtime.web_audio_level TARGET test_runtime_web_audio_level
@@ -141,6 +149,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES look/look_pose_layer_test.cpp)
   kcd2s_add_test(NAME runtime.clinch_handshake TARGET test_runtime_clinch_handshake
     SOURCES combat/clinch_handshake_test.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.held_attack_presses TARGET test_runtime_held_attack_presses
+    SOURCES combat/held_attack_presses_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.refused_pair TARGET test_runtime_refused_pair
     SOURCES combat/refused_pair_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.owned_horse TARGET test_runtime_owned_horse
@@ -162,6 +172,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES inventory/max_column_movie_test.cpp inventory/max_column_movie.cpp)
   kcd2s_add_test(NAME runtime.collider_within TARGET test_runtime_collider_within
     SOURCES level/collider_within_test.cpp)
+  kcd2s_add_test(NAME runtime.edit_resent TARGET test_runtime_edit_resent
+    SOURCES level/edit_resent_test.cpp)
   kcd2s_add_test(NAME runtime.download_marks TARGET test_runtime_download_marks
     SOURCES install/download_marks_test.cpp install/download_marks.cpp)
   kcd2s_add_test(NAME runtime.remembered_passwords TARGET test_runtime_remembered_passwords
@@ -185,6 +197,8 @@ if(WIN32 AND KCD2S_BUILD_TESTS)
     SOURCES animation/human_overlay_test.cpp animation/human_overlay.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.paired_start TARGET test_runtime_paired_start
     SOURCES animation/paired_start_test.cpp animation/paired_start.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.tag_groups TARGET test_runtime_tag_groups
+    SOURCES animation/tag_groups_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.pe_sections TARGET test_runtime_pe_sections
     SOURCES core/pe_sections_test.cpp)
   kcd2s_add_test(NAME runtime.game_layouts TARGET test_runtime_game_layouts
@@ -211,6 +225,8 @@ if(WIN32 AND KCD2S_BUILD_TESTS)
     SOURCES physical_props/whip_lash_test.cpp physical_props/whip_lash.cpp)
   kcd2s_add_test(NAME runtime.prop_ledges TARGET test_runtime_prop_ledges
     SOURCES props/prop_ledges_test.cpp props/prop_ledges.cpp)
+  kcd2s_add_test(NAME runtime.web_key_text TARGET test_runtime_web_key_text
+    SOURCES ../ui/web/tests/key_text_test.cpp LIBS user32)
 endif()
 if(WIN32)
   # Seals a zip pak into a .kcdsasset (assets).
