@@ -96,8 +96,8 @@ using OpenPack = bool(__fastcall*)(void* pak, const char* binding_root, const ch
                                    unsigned flags, void* memory, void* out);
 using PakFileOpen = void*(__fastcall*)(void* pak, const char* path, const char* mode,
                                        unsigned flags);
-using PakRead = std::size_t(__fastcall*)(void* pak, void* data, std::size_t size,
-                                         std::size_t count, void* file);
+using PakRead = std::size_t(__fastcall*)(void* pak, void* data, std::size_t size, std::size_t count,
+                                         void* file);
 using PakSize = std::size_t(__fastcall*)(void* pak, void* file);
 using PakClose = int(__fastcall*)(void* pak, void* file);
 
@@ -113,8 +113,15 @@ constexpr const char* kIndoorSun = "e_svoTI_IndoorSunMultiplier";
 // In a placed room: the level's voxels have no walls there, so the sky and the sun reach it
 // through them; without their light it looks as the level's own rooms do (the lamps and the
 // windows light it).
-constexpr const char* kPlacedSky = "0";
-constexpr const char* kPlacedSun = "0";
+constexpr const char* kPlacedSky = "0.05";
+constexpr const char* kPlacedSun = "0.15";
+// The game fades the indoor multipliers in and out over these (seconds). A level house's walls
+// darken its rooms by themselves already, the fade only finishes it; a placed room is dark only by
+// the multipliers, so it fades this fast while the camera is in one and just after it left.
+constexpr const char* kFadeIn = "e_svoTI_IndoorFadeInTime";
+constexpr const char* kFadeOut = "e_svoTI_IndoorFadeOutTime";
+constexpr const char* kPlacedFade = "0.25";
+constexpr ULONGLONG kFadeKeptMs = 2000;
 
 // A render node keeps the clip volume it stood in when it last moved, so once a placed house's
 // volumes stand its own lights, reflex lights, environment probes and fog (by name) are put a
@@ -144,6 +151,12 @@ int mounts = 0;
 bool dimmed = false;
 std::string sky_before;
 std::string sun_before;
+// The game's fade times while the placed ones are set (fast), and when to put them back (0: now
+// on, or not set).
+bool fast_fade = false;
+std::string fade_in_before;
+std::string fade_out_before;
+ULONGLONG fade_back_at = 0;
 
 const char* rtti_name(void* object) {
   void** vtable = *static_cast<void***>(object);
@@ -185,7 +198,8 @@ bool read_game_file(const std::string& path, std::vector<std::uint8_t>& out) {
 
 std::string level_folder() {
   void* engine = kcds::game_client::engine_3d_slot ? *kcds::game_client::engine_3d_slot : nullptr;
-  const char* folder = engine ? slot<LevelFilePath>(engine, kEngineLevelFilePath)(engine, "") : nullptr;
+  const char* folder =
+      engine ? slot<LevelFilePath>(engine, kEngineLevelFilePath)(engine, "") : nullptr;
   return folder ? std::string(folder) : std::string();
 }
 
@@ -261,9 +275,10 @@ const Built* volume_for(const std::string& model) {
 
 void* load_xml(const std::string& text) {
   void* services = kcds::game_client::get_services ? kcds::game_client::get_services() : nullptr;
-  void* holder = services ? *reinterpret_cast<void**>(static_cast<std::uint8_t*>(services) +
-                                                      kServicesSystemHolder)
-                          : nullptr;
+  void* holder =
+      services
+          ? *reinterpret_cast<void**>(static_cast<std::uint8_t*>(services) + kServicesSystemHolder)
+          : nullptr;
   void* system = holder ? slot<GetSystem>(holder, kHolderGetSystem)(holder) : nullptr;
   if (!system) {
     return nullptr;
@@ -313,17 +328,16 @@ void invert(const float m[12], float out[12]) {
               i = m[10];
   const float determinant = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
   const float scale = determinant != 0.0f ? 1.0f / determinant : 0.0f;
-  const float inverse[9] = {(e * i - f * h) * scale, (c * h - b * i) * scale,
-                            (b * f - c * e) * scale, (f * g - d * i) * scale,
-                            (a * i - c * g) * scale, (c * d - a * f) * scale,
-                            (d * h - e * g) * scale, (b * g - a * h) * scale,
-                            (a * e - b * d) * scale};
+  const float inverse[9] = {
+      (e * i - f * h) * scale, (c * h - b * i) * scale, (b * f - c * e) * scale,
+      (f * g - d * i) * scale, (a * i - c * g) * scale, (c * d - a * f) * scale,
+      (d * h - e * g) * scale, (b * g - a * h) * scale, (a * e - b * d) * scale};
   for (int row = 0; row < 3; ++row) {
     out[row * 4 + 0] = inverse[row * 3 + 0];
     out[row * 4 + 1] = inverse[row * 3 + 1];
     out[row * 4 + 2] = inverse[row * 3 + 2];
-    out[row * 4 + 3] = -(inverse[row * 3 + 0] * m[3] + inverse[row * 3 + 1] * m[7] +
-                         inverse[row * 3 + 2] * m[11]);
+    out[row * 4 + 3] =
+        -(inverse[row * 3 + 0] * m[3] + inverse[row * 3 + 1] * m[7] + inverse[row * 3 + 2] * m[11]);
   }
 }
 
@@ -381,7 +395,35 @@ std::string get_text(const char* name) {
   return text;
 }
 
+void fade(bool fast) {
+  if (fast == fast_fade) {
+    return;
+  }
+  if (fast) {
+    fade_in_before = get_text(kFadeIn);
+    fade_out_before = get_text(kFadeOut);
+    if (fade_in_before.empty() || fade_out_before.empty()) {
+      return;
+    }
+    set_text(kFadeIn, kPlacedFade);
+    set_text(kFadeOut, kPlacedFade);
+  } else {
+    set_text(kFadeIn, fade_in_before);
+    set_text(kFadeOut, fade_out_before);
+  }
+  fast_fade = fast;
+}
+
 void dim(bool on) {
+  if (on) {
+    fade(true);
+    fade_back_at = 0;
+  } else if (dimmed) {
+    fade_back_at = GetTickCount64() + kFadeKeptMs;
+  } else if (fade_back_at != 0 && GetTickCount64() >= fade_back_at) {
+    fade(false);
+    fade_back_at = 0;
+  }
   if (on == dimmed) {
     return;
   }
@@ -428,8 +470,8 @@ int add(const std::string& name, const std::vector<std::uint64_t>& guids, void* 
     if (!proxy) {
       continue;
     }
-    void* node = load_xml("<Entity><ClipVolume GeometryFileName=\"" + volume->path +
-                          "\" Flags=\"" + kVolumeFlags + "\"/></Entity>");
+    void* node = load_xml("<Entity><ClipVolume GeometryFileName=\"" + volume->path + "\" Flags=\"" +
+                          kVolumeFlags + "\"/></Entity>");
     if (!node) {
       continue;
     }
@@ -462,10 +504,29 @@ int add(const std::string& name, const std::vector<std::uint64_t>& guids, void* 
       props::entity::place_in_world(entity, position, rotation);
     }
   }
-  const float* first = slot<GetWorldTm>(found.begin()->second, kEntityWorldTm)(found.begin()->second);
+  const float* first =
+      slot<GetWorldTm>(found.begin()->second, kEntityWorldTm)(found.begin()->second);
   const float middle[3] = {first[3], first[7], first[11]};
-  lights::refresh_near(middle, kMoveAgainRadius);
+  const auto lit = lights::refresh_near(middle, kMoveAgainRadius);
   const int count = static_cast<int>(volumes.size());
+  // Which of the scripts' lights near it stand in one of its rooms: a light outside every room
+  // lights the rooms around it through their walls (a lamp in a wall, under a floor).
+  if (log_line) {
+    for (const auto& at : lit) {
+      int room = -1;
+      for (std::size_t index = 0; index < volumes.size() && room < 0; ++index) {
+        const float* m = volumes[index].to_local;
+        const float local[3] = {m[0] * at[0] + m[1] * at[1] + m[2] * at[2] + m[3],
+                                m[4] * at[0] + m[5] * at[1] + m[6] * at[2] + m[7],
+                                m[8] * at[0] + m[9] * at[1] + m[10] * at[2] + m[11]};
+        if (file::inside(*volumes[index].tree, local)) {
+          room = static_cast<int>(index);
+        }
+      }
+      log_line("CLIP VOLUMES %s: light at %.2f %.2f %.2f %s", name.c_str(), at[0], at[1], at[2],
+               room < 0 ? "in none of its rooms" : ("in room " + std::to_string(room)).c_str());
+    }
+  }
   placed[name] = std::move(volumes);
   if (log_line) {
     log_line("CLIP VOLUMES %s: %d of %zu volumes registered", name.c_str(), count, models.size());
@@ -478,7 +539,7 @@ void remove(const std::string& name) {
 }
 
 void frame() {
-  if (placed.empty() && !dimmed) {
+  if (placed.empty() && !dimmed && fade_back_at == 0) {
     return;
   }
   bool inside = false;
@@ -507,6 +568,8 @@ void frame() {
 void reset() {
   placed.clear();
   dim(false);
+  fade(false);
+  fade_back_at = 0;
 }
 
 }  // namespace kcds::runtime::prefabs::clip_volumes
