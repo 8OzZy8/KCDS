@@ -17,7 +17,8 @@ void add_quad(cv::Mesh& mesh, const Point& a, const Point& b, const Point& c, co
   // a, b, c, d go round anticlockwise seen from outside: the triangles face out.
   const auto first = static_cast<std::uint32_t>(mesh.positions.size());
   mesh.positions.insert(mesh.positions.end(), {a, b, c, d});
-  mesh.indices.insert(mesh.indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
+  mesh.indices.insert(mesh.indices.end(),
+                      {first, first + 1, first + 2, first, first + 2, first + 3});
 }
 
 // An extruded outline (anticlockwise from above) from z 0 to height, closed at both ends; the
@@ -50,14 +51,15 @@ cv::Mesh extrude(const std::vector<std::array<float, 2>>& outline,
 }
 
 cv::Mesh box() {
-  return extrude({{-3.0f, -6.0f}, {3.0f, -6.0f}, {3.0f, -3.0f}, {-3.0f, -3.0f}}, {{0, 1, 2}, {0, 2, 3}},
-                 3.0f);
+  return extrude({{-3.0f, -6.0f}, {3.0f, -6.0f}, {3.0f, -3.0f}, {-3.0f, -3.0f}},
+                 {{0, 1, 2}, {0, 2, 3}}, 3.0f);
 }
 
 // An L: a 6 x 2 bar along x and a 2 x 6 bar along y, sharing the corner at the origin.
 cv::Mesh l_shape() {
-  return extrude({{0.0f, 0.0f}, {6.0f, 0.0f}, {6.0f, 2.0f}, {2.0f, 2.0f}, {2.0f, 6.0f}, {0.0f, 6.0f}},
-                 {{0, 1, 2}, {0, 2, 3}, {0, 3, 4}, {0, 4, 5}}, 3.0f);
+  return extrude(
+      {{0.0f, 0.0f}, {6.0f, 0.0f}, {6.0f, 2.0f}, {2.0f, 2.0f}, {2.0f, 6.0f}, {0.0f, 6.0f}},
+      {{0, 1, 2}, {0, 2, 3}, {0, 3, 4}, {0, 4, 5}}, 3.0f);
 }
 
 bool in(const std::vector<cv::Node>& tree, float x, float y, float z) {
@@ -74,7 +76,8 @@ std::uint16_t to_half(float value) {
     return static_cast<std::uint16_t>(sign);
   }
   const int exponent = int((bits >> 23) & 0xFFu) - 127 + 15;
-  return static_cast<std::uint16_t>(sign | (std::uint32_t(exponent) << 10) | ((bits >> 13) & 0x3FFu));
+  return static_cast<std::uint16_t>(sign | (std::uint32_t(exponent) << 10) |
+                                    ((bits >> 13) & 0x3FFu));
 }
 
 template <class T>
