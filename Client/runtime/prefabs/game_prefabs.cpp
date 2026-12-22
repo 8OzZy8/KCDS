@@ -194,8 +194,8 @@ const char* rtti_name(void* object) {
   return reinterpret_cast<const char*>(base + descriptor + 16);
 }
 
-// Gives the built template's brushes read as ffffffff proper flags (once: the template stays
-// built); the number fixed.
+// Gives the built template's brushes read as ffffffff proper flags, and those it gives no flags
+// their shadow (once: the template stays built); the number fixed.
 // The EntityGuid of the template's entity `index` in the prefab placed as `name`: the same in
 // every player's game (the name is the server's prop and the nested prefab's place in it), so a
 // door it holds is the same door everywhere (doors/doors.hpp keys doors by EntityGuid). Never 0.
@@ -260,6 +260,12 @@ int fix_saturated_flags(std::uint8_t* built, void* objects) {
     if (*flags == kSaturatedFlags) {
       *flags = kBrushFlags |
                (matched ? static_cast<std::uint32_t>(wanted[index]) & kKeptTemplateFlags : 0u);
+      ++fixed;
+    } else if (matched && wanted[index] == 0 && (*flags & kBrushFlags) == 0) {
+      // A brush the template gives no RndFlags (a house's walls, house_1s_4r_c.cgf) was built
+      // casting no shadow, and the sun shone through its walls onto the floor inside: it casts
+      // one, as such a brush does in the game's levels.
+      *flags |= kBrushFlags;
       ++fixed;
     }
   }
