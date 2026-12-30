@@ -62,7 +62,9 @@ if(KCD2S_BUILD_TESTS)
     SOURCES startup_tables/tests/tree_merge_test.cpp startup_tables/tree_merge.cpp)
   kcd2s_add_test(NAME runtime.refit TARGET test_runtime_refit
     SOURCES appearance/refit/tests/refit_test.cpp appearance/refit/skin_file.cpp
-            appearance/refit/body_fit.cpp)
+            appearance/refit/body_fit.cpp appearance/refit/piece_fit.cpp)
+  kcd2s_add_test(NAME runtime.undrawn_parts TARGET test_runtime_undrawn_parts
+    SOURCES appearance/refit/tests/undrawn_parts_test.cpp appearance/refit/undrawn_parts.cpp)
   kcd2s_add_test(NAME runtime.mounted_packs TARGET test_runtime_mounted_packs
     SOURCES appearance/tests/mounted_packs_test.cpp)
   kcd2s_add_test(NAME runtime.cut TARGET test_runtime_cut
@@ -1016,7 +1018,9 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            appearance/shape/worn_shape.cpp
                                            appearance/refit/skin_file.cpp
                                            appearance/refit/body_fit.cpp
-                                           appearance/refit/women_pieces.cpp)
+                                           appearance/refit/piece_fit.cpp
+                                           appearance/refit/undrawn_parts.cpp
+                                           appearance/refit/worn_pieces.cpp)
   # Replicas leave the player role to the local player (replicas), stay out of the AI
   # LOD update and go without the game's combat queueing animations into them; the actor LOD
   # budget takes only queued actors it can.

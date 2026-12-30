@@ -32,9 +32,11 @@ inline constexpr std::uint16_t kAllowTrespass = 64;
 // and drying at a smokehouse or a drying rack.
 inline constexpr std::uint16_t kRefuseCooking = 128;
 inline constexpr std::uint16_t kRefuseSmoking = 256;
+// A man may put on clothing made for women, fitted to his body. A woman may always wear a man's.
+inline constexpr std::uint16_t kAllowWomensClothing = 512;
 inline constexpr std::uint16_t kAllowedBits =
     kAllowHorseWhistle | kAllowNpcTalk | kAllowNpcChat | kAllowPlayerTalk | kRefuseNpcChatter |
-    kRefusePointing | kAllowTrespass | kRefuseCooking | kRefuseSmoking;
+    kRefusePointing | kAllowTrespass | kRefuseCooking | kRefuseSmoking | kAllowWomensClothing;
 
 inline std::vector<std::uint8_t> encode_interaction_rules(std::uint16_t allowed) {
   const std::uint16_t bits = allowed & kAllowedBits;

@@ -48,7 +48,7 @@ void* skin_of(const Worn& worn);
 bool still_worn(void* manager, const Worn& worn);
 
 // Whether `path` is the model named `model` ("coat01_torso.skin", any case), also as it was fitted
-// to a body of the other gender (refit/women_pieces.hpp).
+// to a body of the other gender (refit/worn_pieces.hpp).
 bool is_model(const std::string& path, const std::string& model);
 
 // Has the game make what it draws `skin` with on this body, on a hidden attachment of ours beside

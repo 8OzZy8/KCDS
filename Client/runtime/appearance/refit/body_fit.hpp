@@ -1,18 +1,27 @@
 // A man's piece fitted to a woman's body with math: the piece changes, not her body or skeleton.
 //
-// The engine skins a piece with the piece's own bind pose, so on her skeleton each of its vertices
-// follows her joints rigidly (carry(): her bind times the inverse of the piece's bind, per joint; a
-// joint of the piece her skeleton lacks, as a strap or a pouch, follows its nearest ancestor she
-// has). That fits her bone lengths but keeps the man's volume: a gambeson stood a few centimetres
-// off her waist and her chest pushed through it.
+// The engine draws a worn piece with the rest pose of the body's own skeleton: a joint that stands
+// as it does at rest moves nothing, and the bind pose kept in the piece is not used. A man's piece
+// on a woman therefore keeps his shoulders, sleeves and collar where they were on him, although her
+// joints lie elsewhere. carry() gives for each joint of the piece the way from its place on him to
+// its place on her (her bind times the inverse of the piece's bind). That fits her bone
+// lengths but keeps the man's volume: a gambeson stood a few centimetres off her waist and her
+// chest pushed through it.
 //
 // BodyField measures the difference of the two bodies. The male body, carried onto her skeleton the
 // same way, is moved along each vertex's normal onto her body (the nearest of her vertices in a
-// thin tube around the normal); the moves are smoothed over neighbours. fit() then moves each
-// vertex of a piece by the mean move of the nearest carried male body vertices, fading out away
-// from the body, and writes it back in the piece's own bind space, so the engine's skinning puts
-// it on her body. Every piece takes the same field, so layers (a gambeson under a brigandine) keep
-// their order.
+// thin tube around the normal); the moves are smoothed over neighbours. fit() carries each vertex
+// of a piece onto her skeleton, then moves it by the mean move of the nearest carried male body
+// vertices, fading out away from the body. The result is where the vertex lies on her at rest, the
+// space the engine reads it in. Every piece takes the same field, so layers (a gambeson under a
+// brigandine) keep their order.
+//
+// Not everything goes with its joints. The joints of simulated cloth, straps and pouches are none
+// of hers: what hangs on them goes as the body's surface beside it goes, and joins what her joints
+// hold without a step. A foot is too small and its toes too uneven for the surface: a shoe goes
+// with the size of the whole foot. A hood or a collar lying on the shoulders goes with them too,
+// not with the joints of the spine inside. Last, what came to lie inside her skin or barely off it
+// is brought out, layers in the order they had on him.
 #pragma once
 
 #include <array>
@@ -24,9 +33,25 @@
 
 namespace kcds::runtime::appearance::refit {
 
-// For each joint of `piece_joints`: the transform that carries its bind pose onto `her_joints`.
-std::vector<Matrix34> carry(const std::vector<Joint>& piece_joints,
-                            const std::vector<Joint>& her_joints);
+// For each joint of a piece the transform that carries its bind pose onto hers, and whether she has
+// it; one she lacks takes its nearest ancestor's transform.
+struct Carried {
+  std::vector<Matrix34> moves;
+  std::vector<bool> hers;
+};
+Carried carry(const std::vector<Joint>& piece_joints, const std::vector<Joint>& her_joints);
+
+// Fingers lie so close that the skin or cloth nearest to a point is often the next one's, so each
+// vertex knows its own: 1 to 5 on the left hand, 6 to 10 on the right. `hand`: the share of its
+// weights on the joints of a hand. `foot`: the same for a foot, the left one (0) or the right (1).
+constexpr int kNoFinger = 0;
+struct Hold {
+  int finger = kNoFinger;
+  float hand = 0.0f;
+  int side = 0;
+  float foot = 0.0f;
+};
+std::vector<Hold> holds_of(const SkinFile& skin);
 
 struct FieldSettings {
   // The tube around a male body normal in which her body is looked for, and how far along it.
@@ -39,18 +64,55 @@ struct FieldSettings {
   // this far off the body.
   std::size_t nearest = 8;
   float fade = 0.25f;
+  // What lies on the body goes with its surface up to this far off it, and with its own joints from
+  // the second distance on.
+  float lying = 0.04f;
+  float hanging = 0.12f;
+  // How far off her what lay on him comes to lie at least: `least` for cloth that lay `sunk` inside
+  // his skin, growing evenly to `clearance` for cloth that lay as far off him. Cloth lies inside
+  // the skin where the game hides the body under it, which it does only on those the piece is made
+  // for.
+  float clearance = 0.01f;
+  float least = 0.006f;
+  float sunk = 0.03f;
+  // The least a glove keeps off her hand.
+  float glove = 0.001f;
+  // Up to this far off, a hood or a collar keeps off her what it kept off him: clothes are under
+  // it.
+  float over = 0.04f;
+  // And this much more, as the clothes under it do not go quite the way it goes.
+  float apart = 0.004f;
 };
 
 class BodyField {
  public:
   // The field from the male body (positions, normals and bone map of the game's male body skin)
-  // to her body (positions in her bind space) on her skeleton. False when the male body has no
-  // normals or no vertex of it found her body.
+  // to her body (in her bind space; its normals keep clothes out of it) on her skeleton. False when
+  // the male body has no normals or no vertex of it found her body.
   bool build(const SkinFile& male_body, const std::vector<Joint>& her_joints,
-             const std::vector<float>& her_body, const FieldSettings& settings = {});
+             const SkinFile& her_body, const FieldSettings& settings = {});
 
-  // The move at a point of her space (zero far from the body).
-  std::array<float, 3> move_at(const std::array<float, 3>& point) const;
+  // The move at a point of her space (zero far from the body), for cloth of the given finger.
+  std::array<float, 3> move_at(const std::array<float, 3>& point, int finger = kNoFinger) const;
+
+  // How the body's surface nearest to a point of his space goes with her joints, and how far off
+  // the point is. Even: it is a mean over a patch that widens with the distance.
+  std::array<float, 3> surface_move_at(const std::array<float, 3>& point, float& distance) const;
+
+  // How far a point lies out of his skin or hers (inside is negative), with the skin's normal
+  // there; false far from it.
+  bool off_him(const std::array<float, 3>& point, int finger, float& off,
+               std::array<float, 3>& normal) const;
+  bool off_her(const std::array<float, 3>& point, int finger, float& off,
+               std::array<float, 3>& normal) const;
+
+  // Where a point beside his foot lies beside hers: his foot stretched to the size of hers, so that
+  // a shoe keeps its shape and the room before the toes. False when a body has no such foot.
+  bool on_her_foot(const std::array<float, 3>& point, int side, std::array<float, 3>& place) const;
+
+  const FieldSettings& settings() const {
+    return settings_;
+  }
 
   std::size_t size() const {
     return points_.size();
@@ -69,6 +131,26 @@ class BodyField {
     std::size_t operator()(const Cell& cell) const;
   };
 
+  // A body's vertices and normals, looked up by place.
+  struct Skin {
+    std::vector<std::array<float, 3>> points;
+    std::vector<std::array<float, 3>> normals;
+    std::vector<Hold> holds;
+    std::unordered_map<Cell, std::vector<std::size_t>, CellHash> grid;
+
+    void take(const SkinFile& body);
+    bool off(const std::array<float, 3>& point, int finger, float& distance,
+             std::array<float, 3>& normal) const;
+  };
+
+  // The box round a foot: its sides below the ankle, the sole and the ankle's height.
+  struct Foot {
+    std::array<float, 3> low;
+    std::array<float, 3> high;
+    bool found = false;
+  };
+  static Foot foot_of(const Skin& body, const std::vector<Joint>& joints, int side);
+
   Cell cell_of(const std::array<float, 3>& point) const;
 
   FieldSettings settings_;
@@ -76,11 +158,23 @@ class BodyField {
   std::vector<std::array<float, 3>> points_;
   std::vector<std::array<float, 3>> moves_;
   std::unordered_map<Cell, std::vector<std::size_t>, CellHash> grid_;
+  Skin his_;
+  Skin hers_;
+  std::array<Foot, 2> his_feet_;
+  std::array<Foot, 2> her_feet_;
+  // The way each of his vertices goes with her joints, and the same thinned out.
+  std::vector<std::array<float, 3>> carried_;
+  std::vector<std::array<float, 3>> patch_points_;
+  std::vector<std::array<float, 3>> patch_moves_;
 };
 
-// The piece's positions moved onto her body: `piece` read from its .skin, `carried` from carry()
+// How a piece is worn: a hood or a collar goes with the surface it lies on and stays over other
+// clothes, a shoe with the size of the foot in it. Hose go with the leg to its end.
+enum class Worn { Clothes, Hood, Shoe };
+
+// The piece's positions on her body at rest: `piece` read from its .skin, `carried` from carry()
 // for its joints. Empty when the piece has no mesh.
-std::vector<float> fit(const SkinFile& piece, const std::vector<Matrix34>& carried,
-                       const BodyField& field);
+std::vector<float> fit(const SkinFile& piece, const Carried& carried, const BodyField& field,
+                       Worn worn = Worn::Clothes);
 
 }  // namespace kcds::runtime::appearance::refit

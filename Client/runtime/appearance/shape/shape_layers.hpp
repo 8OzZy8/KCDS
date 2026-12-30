@@ -26,7 +26,7 @@ struct Layer {
 };
 
 // The name of a skin's file as the game's own piece has it: in lower case, without the prefix of a
-// piece fitted to the other gender (refit/women_pieces.hpp).
+// piece fitted to the other gender (refit/worn_pieces.hpp).
 std::string model_name(const std::string& path);
 
 // Whether the layer reshapes the skin at `path`.

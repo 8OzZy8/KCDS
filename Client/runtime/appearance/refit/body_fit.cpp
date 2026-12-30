@@ -85,6 +85,60 @@ Vec3 minus(const Vec3& a, const Vec3& b) {
   return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
 }
 
+Vec3 plus(const Vec3& a, const Vec3& b, float share) {
+  return {a[0] + b[0] * share, a[1] + b[1] * share, a[2] + b[2] * share};
+}
+
+// The cells a body's skin is looked up in, and so how far off it still is found (metres).
+constexpr float kSkinCell = 0.08f;
+// The cubes his body is thinned to for the way of its surface (metres).
+constexpr float kCube = 0.02f;
+// How far what her joints hold is felt in what hangs beside it.
+constexpr float kJoinReach = 0.10f;
+// The patch of skin a vertex's distance from it is measured to (metres).
+constexpr float kSkinPatch = 0.006f;
+// Bringing a vertex out of her skin: the most rounds and the most it moves.
+constexpr int kOutRounds = 3;
+constexpr float kMostOut = 0.05f;
+// A foot is at least this large each way, or the body has none.
+constexpr float kLeastFoot = 0.02f;
+
+template <class Cell>
+Cell skin_cell(const Vec3& point) {
+  return {int(std::floor(point[0] / kSkinCell)), int(std::floor(point[1] / kSkinCell)),
+          int(std::floor(point[2] / kSkinCell))};
+}
+
+// The mean of `values` around a point: those at the points near the nearest one count most, over a
+// patch 2 cm wide that widens with the distance. `distance`: to the nearest point.
+Vec3 patch_mean(const std::vector<Vec3>& points, const std::vector<Vec3>& values, const Vec3& point,
+                float& distance) {
+  float nearest = std::numeric_limits<float>::max();
+  for (const Vec3& other : points) {
+    const Vec3 away = minus(other, point);
+    nearest = std::min(nearest, dot(away, away));
+  }
+  distance = std::sqrt(nearest);
+  const float width = 0.02f + 0.5f * distance;
+  const float reach = distance + width * 5.0f;
+  Vec3 sum{};
+  float total = 0.0f;
+  for (std::size_t index = 0; index < points.size(); ++index) {
+    const Vec3 away = minus(points[index], point);
+    const float squared = dot(away, away);
+    if (squared > reach * reach) {
+      continue;
+    }
+    const float weight = std::exp((distance - std::sqrt(squared)) / width);
+    sum = plus(sum, values[index], weight);
+    total += weight;
+  }
+  if (total <= 0.0f) {
+    return {};
+  }
+  return {sum[0] / total, sum[1] / total, sum[2] / total};
+}
+
 // A vertex's joints blended by its weights (the weights made to sum to 1); the identity for a
 // vertex without weights.
 Matrix34 blended(const Influence& influence, const std::vector<Matrix34>& carried) {
@@ -110,24 +164,90 @@ Matrix34 blended(const Influence& influence, const std::vector<Matrix34>& carrie
   return out;
 }
 
+constexpr const char* kHands[] = {"LeftHand", "RightHand"};
+constexpr const char* kFeet[] = {"LeftFoot", "RightFoot"};
+constexpr const char* kToes[] = {"LeftToeBase", "RightToeBase"};
+constexpr const char* kFingers[] = {"Thumb", "Index", "Middle", "Ring", "Pinky"};
+
+// What a vertex held by this joint alone is held by.
+Hold hold_of(const std::string& joint) {
+  int number = kNoFinger;
+  bool hand = false;
+  for (const std::string name : kHands) {
+    hand = hand || joint.rfind(name, 0) == 0;
+    for (const char* finger : kFingers) {
+      ++number;
+      if (joint.rfind(name + finger, 0) == 0) {
+        return {number, 1.0f};
+      }
+    }
+  }
+  for (const int side : {0, 1}) {
+    if (joint.rfind(kFeet[side], 0) == 0 || joint.rfind(kToes[side], 0) == 0) {
+      return {kNoFinger, 0.0f, side, 1.0f};
+    }
+  }
+  return {kNoFinger, hand ? 1.0f : 0.0f};
+}
+
+// Whether cloth on one finger may follow the skin of the other; the palm goes with all of them.
+bool together(int one, int other) {
+  return one == other || one == kNoFinger || other == kNoFinger;
+}
+
 }  // namespace
 
-std::vector<Matrix34> carry(const std::vector<Joint>& piece_joints,
-                            const std::vector<Joint>& her_joints) {
+std::vector<Hold> holds_of(const SkinFile& skin) {
+  std::vector<Hold> joints;
+  for (const Joint& joint : skin.joints) {
+    joints.push_back(hold_of(joint.name));
+  }
+  std::vector<Hold> holds(skin.positions.size() / 3);
+  for (std::size_t vertex = 0; vertex < std::min(holds.size(), skin.influences.size()); ++vertex) {
+    const Influence& influence = skin.influences[vertex];
+    float heaviest = 0.0f;
+    float total = 0.0f;
+    for (std::size_t k = 0; k < influence.joints.size(); ++k) {
+      const float weight = influence.weights[k];
+      if (weight <= 0.0f || influence.joints[k] >= joints.size()) {
+        continue;
+      }
+      const Hold& joint = joints[influence.joints[k]];
+      total += weight;
+      holds[vertex].hand += weight * joint.hand;
+      holds[vertex].foot += weight * joint.foot;
+      if (weight > heaviest) {
+        heaviest = weight;
+        holds[vertex].finger = joint.finger;
+        holds[vertex].side = joint.side;
+      }
+    }
+    if (total > 0.0f) {
+      holds[vertex].hand /= total;
+      holds[vertex].foot /= total;
+    }
+  }
+  return holds;
+}
+
+Carried carry(const std::vector<Joint>& piece_joints, const std::vector<Joint>& her_joints) {
   std::unordered_map<std::string, const Joint*> hers;
   for (const Joint& joint : her_joints) {
     hers.emplace(joint.name, &joint);
   }
-  std::vector<Matrix34> out(piece_joints.size(), kIdentity);
+  Carried out;
+  out.moves.assign(piece_joints.size(), kIdentity);
+  out.hers.assign(piece_joints.size(), false);
   std::vector<bool> done(piece_joints.size(), false);
   // Parents come before their children in the file, so an ancestor is ready when a child asks.
   for (std::size_t index = 0; index < piece_joints.size(); ++index) {
     const Joint& joint = piece_joints[index];
     const auto found = hers.find(joint.name);
     if (found != hers.end()) {
-      out[index] = multiply(found->second->bind, inverse(joint.bind));
+      out.hers[index] = true;
+      out.moves[index] = multiply(found->second->bind, inverse(joint.bind));
     } else if (joint.parent >= 0 && std::size_t(joint.parent) < index && done[joint.parent]) {
-      out[index] = out[joint.parent];
+      out.moves[index] = out.moves[joint.parent];
     }
     done[index] = true;
   }
@@ -145,39 +265,67 @@ BodyField::Cell BodyField::cell_of(const Vec3& point) const {
 }
 
 bool BodyField::build(const SkinFile& male_body, const std::vector<Joint>& her_joints,
-                      const std::vector<float>& her_body, const FieldSettings& settings) {
+                      const SkinFile& her_body, const FieldSettings& settings) {
   settings_ = settings;
   points_.clear();
   moves_.clear();
   grid_.clear();
   const std::size_t count = male_body.positions.size() / 3;
   if (count == 0 || male_body.normals.size() != male_body.positions.size() ||
-      male_body.influences.size() != count || her_body.size() < 3) {
+      male_body.influences.size() != count || her_body.positions.size() < 3) {
     return false;
   }
-  const std::vector<Matrix34> carried = carry(male_body.joints, her_joints);
+  const std::vector<Matrix34> carried = carry(male_body.joints, her_joints).moves;
   std::vector<Vec3> normals(count);
   points_.resize(count);
+  carried_.resize(count);
+  his_.take(male_body);
+  hers_.take(her_body);
+  for (const int side : {0, 1}) {
+    his_feet_[std::size_t(side)] = foot_of(his_, male_body.joints, side);
+    her_feet_[std::size_t(side)] = foot_of(hers_, her_joints, side);
+  }
   for (std::size_t vertex = 0; vertex < count; ++vertex) {
     const Matrix34 joint = blended(male_body.influences[vertex], carried);
     points_[vertex] = apply(joint, &male_body.positions[vertex * 3]);
+    carried_[vertex] = minus(points_[vertex], his_.points[vertex]);
     Vec3 normal = apply_linear(joint, &male_body.normals[vertex * 3]);
     const float size = length(normal);
     normals[vertex] = size > 0.0f ? Vec3{normal[0] / size, normal[1] / size, normal[2] / size}
                                   : Vec3{0.0f, 0.0f, 0.0f};
   }
 
+  // For the way of the surface one point stands for the vertices in each small cube.
+  std::unordered_map<Cell, std::pair<std::size_t, float>, CellHash> cubes;
+  patch_points_.clear();
+  patch_moves_.clear();
+  for (std::size_t vertex = 0; vertex < count; ++vertex) {
+    const Vec3& p = his_.points[vertex];
+    const Cell cube{int(std::floor(p[0] / kCube)), int(std::floor(p[1] / kCube)),
+                    int(std::floor(p[2] / kCube))};
+    const auto [found, added] = cubes.try_emplace(cube, patch_points_.size(), 0.0f);
+    if (added) {
+      patch_points_.push_back(Vec3{});
+      patch_moves_.push_back(Vec3{});
+    }
+    auto& [index, members] = found->second;
+    members += 1.0f;
+    patch_points_[index] =
+        plus(patch_points_[index], minus(p, patch_points_[index]), 1.0f / members);
+    patch_moves_[index] =
+        plus(patch_moves_[index], minus(carried_[vertex], patch_moves_[index]), 1.0f / members);
+  }
+
   // Her body in cells as wide as the tube.
   const float her_cell = settings.tube_radius;
   std::unordered_map<Cell, std::vector<std::size_t>, CellHash> her_grid;
-  const std::size_t her_count = her_body.size() / 3;
+  const std::vector<Vec3>& hers = hers_.points;
   auto her_cell_of = [her_cell](const Vec3& p) {
     return Cell{int(std::floor(p[0] / her_cell)), int(std::floor(p[1] / her_cell)),
                 int(std::floor(p[2] / her_cell))};
   };
-  for (std::size_t vertex = 0; vertex < her_count; ++vertex) {
-    const Vec3 p{her_body[vertex * 3], her_body[vertex * 3 + 1], her_body[vertex * 3 + 2]};
-    her_grid[her_cell_of(p)].push_back(vertex);
+  for (std::size_t vertex = 0; vertex < hers.size(); ++vertex) {
+    her_grid[her_cell_of(hers[vertex])].push_back(vertex);
   }
 
   // Each carried male vertex: the move along its normal onto her nearest surface in the tube.
@@ -206,8 +354,10 @@ bool BodyField::build(const SkinFile& male_body, const std::vector<Joint>& her_j
               continue;
             }
             for (std::size_t her : cell->second) {
-              const Vec3 p{her_body[her * 3], her_body[her * 3 + 1], her_body[her * 3 + 2]};
-              const Vec3 offset = minus(p, origin);
+              if (!together(hers_.holds[her].finger, his_.holds[vertex].finger)) {
+                continue;
+              }
+              const Vec3 offset = minus(hers[her], origin);
               const float along = dot(offset, normal);
               const Vec3 side{offset[0] - along * normal[0], offset[1] - along * normal[1],
                               offset[2] - along * normal[2]};
@@ -258,7 +408,7 @@ bool BodyField::build(const SkinFile& male_body, const std::vector<Joint>& her_j
               continue;
             }
             for (std::size_t other : cell->second) {
-              if (!found[other] ||
+              if (!found[other] || !together(his_.holds[other].finger, his_.holds[vertex].finger) ||
                   length(minus(points_[other], points_[vertex])) > settings.smooth_radius) {
                 continue;
               }
@@ -281,7 +431,7 @@ bool BodyField::build(const SkinFile& male_body, const std::vector<Joint>& her_j
   return true;
 }
 
-std::array<float, 3> BodyField::move_at(const std::array<float, 3>& point) const {
+std::array<float, 3> BodyField::move_at(const std::array<float, 3>& point, int finger) const {
   if (points_.empty()) {
     return {0.0f, 0.0f, 0.0f};
   }
@@ -300,7 +450,9 @@ std::array<float, 3> BodyField::move_at(const std::array<float, 3>& point) const
             continue;
           }
           for (std::size_t vertex : cell->second) {
-            near.emplace_back(length(minus(points_[vertex], point)), vertex);
+            if (together(his_.holds[vertex].finger, finger)) {
+              near.emplace_back(length(minus(points_[vertex], point)), vertex);
+            }
           }
         }
       }
@@ -336,29 +488,271 @@ std::array<float, 3> BodyField::move_at(const std::array<float, 3>& point) const
   return {sum[0] / total * keep, sum[1] / total * keep, sum[2] / total * keep};
 }
 
-std::vector<float> fit(const SkinFile& piece, const std::vector<Matrix34>& carried,
-                       const BodyField& field) {
+void BodyField::Skin::take(const SkinFile& body) {
+  const std::vector<float>& positions = body.positions;
+  const std::vector<float>& directions = body.normals;
+  holds = holds_of(body);
+  points.clear();
+  normals.clear();
+  grid.clear();
+  for (std::size_t at = 0; at + 2 < positions.size(); at += 3) {
+    points.push_back({positions[at], positions[at + 1], positions[at + 2]});
+  }
+  if (directions.size() != positions.size()) {
+    return;
+  }
+  for (std::size_t vertex = 0; vertex < points.size(); ++vertex) {
+    normals.push_back(
+        {directions[vertex * 3], directions[vertex * 3 + 1], directions[vertex * 3 + 2]});
+    grid[skin_cell<Cell>(points[vertex])].push_back(vertex);
+  }
+}
+
+bool BodyField::Skin::off(const Vec3& point, int finger, float& distance, Vec3& normal) const {
+  if (normals.empty()) {
+    return false;
+  }
+  const Cell centre = skin_cell<Cell>(point);
+  std::vector<std::pair<float, std::size_t>> near;
+  float nearest = kSkinCell;
+  Vec3 facing{};
+  for (int dx = -1; dx <= 1; ++dx) {
+    for (int dy = -1; dy <= 1; ++dy) {
+      for (int dz = -1; dz <= 1; ++dz) {
+        const auto cell = grid.find({centre.x + dx, centre.y + dy, centre.z + dz});
+        if (cell == grid.end()) {
+          continue;
+        }
+        for (const std::size_t vertex : cell->second) {
+          if (!together(holds[vertex].finger, finger)) {
+            continue;
+          }
+          const float away = length(minus(points[vertex], point));
+          if (away < nearest) {
+            nearest = away;
+            facing = normals[vertex];
+          }
+          near.emplace_back(away, vertex);
+        }
+      }
+    }
+  }
+  // The skin's plane there is the mean of the vertices' planes, the nearest ones first, so it turns
+  // evenly as the point goes along. The other side of a thin limb is near too, but faces away.
+  Vec3 sum{};
+  float off = 0.0f;
+  float total = 0.0f;
+  for (const auto& [away, vertex] : near) {
+    const float faces = std::max(dot(normals[vertex], facing), 0.0f);
+    const float weight = std::exp((nearest - away) / kSkinPatch) * faces * faces;
+    if (away >= kSkinCell || weight < 0.01f) {
+      continue;
+    }
+    sum = plus(sum, normals[vertex], weight);
+    off += weight * dot(minus(point, points[vertex]), normals[vertex]);
+    total += weight;
+  }
+  const float size = length(sum);
+  if (total <= 0.0f || size < 0.3f * total) {
+    return false;
+  }
+  normal = {sum[0] / size, sum[1] / size, sum[2] / size};
+  distance = off / total;
+  return true;
+}
+
+BodyField::Foot BodyField::foot_of(const Skin& body, const std::vector<Joint>& joints, int side) {
+  Foot foot;
+  const auto ankle = std::find_if(joints.begin(), joints.end(),
+                                  [side](const Joint& joint) { return joint.name == kFeet[side]; });
+  if (ankle == joints.end()) {
+    return foot;
+  }
+  const float ankle_height = ankle->bind[11];
+  constexpr float kFar = std::numeric_limits<float>::max();
+  foot.low = {kFar, kFar, kFar};
+  foot.high = {-kFar, -kFar, -kFar};
+  for (std::size_t vertex = 0; vertex < body.points.size(); ++vertex) {
+    const Hold& hold = body.holds[vertex];
+    const Vec3& point = body.points[vertex];
+    if (hold.side != side || hold.foot < 0.5f || point[2] > ankle_height) {
+      continue;
+    }
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      foot.low[axis] = std::min(foot.low[axis], point[axis]);
+      foot.high[axis] = std::max(foot.high[axis], point[axis]);
+    }
+  }
+  foot.high[2] = ankle_height;
+  foot.found = true;
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    foot.found = foot.found && foot.high[axis] - foot.low[axis] > kLeastFoot;
+  }
+  return foot;
+}
+
+bool BodyField::on_her_foot(const Vec3& point, int side, Vec3& place) const {
+  const Foot& his = his_feet_[std::size_t(side)];
+  const Foot& hers = her_feet_[std::size_t(side)];
+  if (!his.found || !hers.found) {
+    return false;
+  }
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    const float size = (hers.high[axis] - hers.low[axis]) / (his.high[axis] - his.low[axis]);
+    place[axis] = hers.low[axis] + (point[axis] - his.low[axis]) * size;
+  }
+  return true;
+}
+
+bool BodyField::off_him(const Vec3& point, int finger, float& off, Vec3& normal) const {
+  return his_.off(point, finger, off, normal);
+}
+
+bool BodyField::off_her(const Vec3& point, int finger, float& off, Vec3& normal) const {
+  return hers_.off(point, finger, off, normal);
+}
+
+Vec3 BodyField::surface_move_at(const Vec3& point, float& distance) const {
+  return patch_mean(patch_points_, patch_moves_, point, distance);
+}
+
+namespace {
+
+// Every vertex's way with her joints where she has them all; the rest goes as the body's surface
+// beside it goes, corrected by how the vertices of the piece near it differ from that, so the two
+// join.
+std::vector<Vec3> carried_moves(const std::vector<Vec3>& points, const SkinFile& piece,
+                                const Carried& carried, const BodyField& field) {
+  std::vector<Vec3> moves(points.size());
+  std::vector<float> shares(points.size(), 1.0f);
+  std::vector<Vec3> held_points;
+  std::vector<Vec3> held_differences;
+  bool loose = false;
+  for (std::size_t vertex = 0; vertex < points.size(); ++vertex) {
+    Influence hers = piece.influences[vertex];
+    float total = 0.0f;
+    float held = 0.0f;
+    for (std::size_t k = 0; k < hers.joints.size(); ++k) {
+      if (hers.weights[k] <= 0.0f || hers.joints[k] >= carried.hers.size()) {
+        continue;
+      }
+      total += hers.weights[k];
+      if (carried.hers[hers.joints[k]]) {
+        held += hers.weights[k];
+      } else {
+        hers.weights[k] = 0.0f;
+      }
+    }
+    const Matrix34 joint = blended(hers, carried.moves);
+    moves[vertex] = minus(apply(joint, points[vertex].data()), points[vertex]);
+    shares[vertex] = total > 0.0f ? held / total : 1.0f;
+    loose = loose || shares[vertex] < 1.0f;
+  }
+  if (!loose) {
+    return moves;
+  }
+  float distance = 0.0f;
+  for (std::size_t vertex = 0; vertex < points.size(); ++vertex) {
+    if (shares[vertex] >= 1.0f) {
+      held_points.push_back(points[vertex]);
+      held_differences.push_back(
+          minus(moves[vertex], field.surface_move_at(points[vertex], distance)));
+    }
+  }
+  for (std::size_t vertex = 0; vertex < points.size(); ++vertex) {
+    if (shares[vertex] >= 1.0f) {
+      continue;
+    }
+    Vec3 surface = field.surface_move_at(points[vertex], distance);
+    if (!held_points.empty()) {
+      const Vec3 difference = patch_mean(held_points, held_differences, points[vertex], distance);
+      surface = plus(surface, difference, std::exp(-distance / kJoinReach));
+    }
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      moves[vertex][axis] =
+          moves[vertex][axis] * shares[vertex] + surface[axis] * (1.0f - shares[vertex]);
+    }
+  }
+  return moves;
+}
+
+// How far off her skin a vertex is to lie at least that lay `off` his: more for one that lay
+// further out, so layers keep their order. A glove keeps what it had, or the fingers would swell.
+float least_off(float off, float hand, const FieldSettings& settings) {
+  const float share = (off + settings.sunk) / (settings.clearance + settings.sunk);
+  const float least =
+      settings.least + (settings.clearance - settings.least) * std::clamp(share, 0.0f, 1.0f);
+  return least + (std::clamp(off, settings.glove, least) - least) * hand;
+}
+
+// A vertex that lies too near to her skin or inside it is brought out along the skin's normal; the
+// deeper it lay inside him, past `sunk`, the less, down to nothing (the inside of a thick piece).
+// That depends on nothing but its place, so vertices two pieces share stay together. What is worn
+// over other clothes keeps a little farther off her than it lay off him, or they would come through
+// it.
+void bring_out(const Vec3& point, const Hold& hold, const BodyField& field, bool over_clothes,
+               Vec3& place) {
+  const FieldSettings& settings = field.settings();
+  float off = 0.0f;
+  Vec3 normal;
+  if (!field.off_him(point, hold.finger, off, normal)) {
+    return;
+  }
+  float wanted = least_off(off, hold.hand, settings);
+  if (over_clothes) {
+    wanted = std::max(wanted, std::min(off, settings.over) + settings.apart);
+  }
+  const float whole = std::clamp(2.0f + off / settings.sunk, 0.0f, 1.0f);
+  Vec3 out = place;
+  float left = kMostOut;
+  for (int round = 0; round < kOutRounds && left > 0.0f; ++round) {
+    if (!field.off_her(out, hold.finger, off, normal) || off >= wanted) {
+      break;
+    }
+    const float push = std::min(wanted - off, left);
+    out = plus(out, normal, push);
+    left -= push;
+  }
+  place = plus(place, minus(out, place), whole);
+}
+
+}  // namespace
+
+std::vector<float> fit(const SkinFile& piece, const Carried& carried, const BodyField& field,
+                       Worn worn) {
   const std::size_t count = piece.positions.size() / 3;
   if (count == 0 || piece.influences.size() != count) {
     return {};
   }
-  std::vector<float> out = piece.positions;
+  std::vector<Vec3> points(count);
   for (std::size_t vertex = 0; vertex < count; ++vertex) {
-    const Matrix34 joint = blended(piece.influences[vertex], carried);
-    const Vec3 on_her = apply(joint, &piece.positions[vertex * 3]);
-    const Vec3 move = field.move_at(on_her);
-    if (move[0] == 0.0f && move[1] == 0.0f && move[2] == 0.0f) {
-      continue;
+    std::copy_n(&piece.positions[vertex * 3], 3, points[vertex].begin());
+  }
+  std::vector<Vec3> places = carried_moves(points, piece, carried, field);
+  const FieldSettings& settings = field.settings();
+  const std::vector<Hold> holds = holds_of(piece);
+  for (std::size_t vertex = 0; vertex < count; ++vertex) {
+    Vec3 way = places[vertex];
+    if (worn == Worn::Hood) {
+      float distance = 0.0f;
+      const Vec3 surface = field.surface_move_at(points[vertex], distance);
+      const float own =
+          std::clamp((distance - settings.lying) / (settings.hanging - settings.lying), 0.0f, 1.0f);
+      way = plus(surface, minus(way, surface), own * own * (3.0f - 2.0f * own));
     }
-    // The move in the piece's own bind space: the engine's skinning turns it back into `move`.
-    std::array<float, 9> back{};
-    if (!invert_linear(joint, back)) {
-      continue;
+    const Vec3 on_her = plus(points[vertex], way, 1.0f);
+    places[vertex] = plus(on_her, field.move_at(on_her, holds[vertex].finger), 1.0f);
+    bring_out(points[vertex], holds[vertex], field, worn == Worn::Hood, places[vertex]);
+    Vec3 on_foot;
+    if (worn == Worn::Shoe && holds[vertex].foot > 0.0f &&
+        field.on_her_foot(points[vertex], holds[vertex].side, on_foot)) {
+      places[vertex] = plus(places[vertex], minus(on_foot, places[vertex]), holds[vertex].foot);
     }
-    for (int row = 0; row < 3; ++row) {
-      out[vertex * 3 + row] +=
-          back[row * 3] * move[0] + back[row * 3 + 1] * move[1] + back[row * 3 + 2] * move[2];
-    }
+  }
+  std::vector<float> out;
+  out.reserve(count * 3);
+  for (const Vec3& place : places) {
+    out.insert(out.end(), place.begin(), place.end());
   }
   return out;
 }
