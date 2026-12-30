@@ -3238,6 +3238,7 @@
           licence: 'This copy cannot be verified',
           gameVersion: 'Your game is of another age',
           serverBanned: 'Banished from this realm',
+          hostBanned: 'Realm barred from KCDS',
           discord: 'The gatekeeper asks for your Discord',
         };
         // A server that lets in only verified Discord accounts: VERIFY DISCORD
@@ -3390,12 +3391,15 @@
           var repeated = m.message && (m.reason || '').indexOf(m.message) === 0;
           if (m.message && !repeated) {
             said = el('div', 'reason-box');
-            // A central ban's words come from the KCDS Master, not the server.
+            // A central ban's or server-ban refusal's words come from the KCDS Master, not the server.
             said.appendChild(
               el(
                 'div',
                 'label',
-                m.kind === 'banned' || m.kind === 'licence' || m.kind === 'gameVersion'
+                m.kind === 'banned' ||
+                  m.kind === 'hostBanned' ||
+                  m.kind === 'licence' ||
+                  m.kind === 'gameVersion'
                   ? 'KCDS SAYS'
                   : 'THE REALM SAYS',
               ),
@@ -3441,7 +3445,10 @@
                       button('ghost', 'BACK', null, closeDialog),
                       button('primary', 'VERIFY DISCORD', null, verifyDiscord),
                     ]
-                  : locked || m.kind === 'serverBanned' || m.kind === 'banned'
+                  : locked ||
+                    m.kind === 'serverBanned' ||
+                    m.kind === 'hostBanned' ||
+                    m.kind === 'banned'
                   ? [button('ghost', 'BACK', null, closeDialog)]
                   : [
                       button('ghost', 'BACK', null, closeDialog),

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(kcd2_synced
-  VERSION 1.3.5
+  VERSION 1.4.0
   DESCRIPTION "KCD2-Synced — multiplayer mod + SDK for Kingdom Come: Deliverance 2"
   LANGUAGES C CXX)
 
@@ -127,6 +127,65 @@ endforeach()
 list(JOIN kcds_key_bytes "," kcds_key_list)
 target_compile_definitions(kcd2s_flags INTERFACE "KCDS_HANDSHAKE_KEY=${kcds_key_list}"
                                                  "KCDS_BUILD_FINGERPRINT=0x${kcds_fingerprint_hex}u")
+
+# Pinned official Master URL and dual Ed25519 root public keys (k1 active, k2 standby).
+# Release builds (KCDS_RELEASE_BUILD=ON) strictly pin the official Master URL and disable
+# KCDS_MASTER_URL overrides in both client and server.
+if(KCDS_RELEASE_BUILD)
+  target_compile_definitions(kcd2s_flags INTERFACE "KCDS_RELEASE_BUILD=1")
+else()
+  target_compile_definitions(kcd2s_flags INTERFACE "KCDS_RELEASE_BUILD=0")
+endif()
+target_compile_definitions(kcd2s_flags INTERFACE
+  "KCDS_PINNED_MASTER_URL=\"https://master.kcdsynced.com\"")
+
+set(KCDS_DEFAULT_MASTER_PUBKEY_K1
+    "54f5c52ff3a059a12ebaf378b7b7ca3f5121525983071250e5faf9fb7b98544d")
+set(KCDS_MASTER_PUBKEY_K1 "${KCDS_DEFAULT_MASTER_PUBKEY_K1}" CACHE STRING
+    "Pinned Master Ed25519 root public key k1 (64 hex chars)")
+set(KCDS_MASTER_PUBKEY_K1_FILE "" CACHE FILEPATH "File holding pinned Master Ed25519 key k1 (64 hex chars)")
+set(KCDS_MASTER_PUBKEY_K2 "" CACHE STRING "Optional standby Master Ed25519 root public key k2 (64 hex chars)")
+set(KCDS_MASTER_PUBKEY_K2_FILE "" CACHE FILEPATH "File holding standby Master Ed25519 key k2 (64 hex chars)")
+
+function(kcds_parse_pubkey_bytes out_var label direct_val file_val env_name default_val require_nonzero)
+  set(raw "${direct_val}")
+  if(NOT file_val STREQUAL "")
+    file(READ "${file_val}" raw)
+    string(STRIP "${raw}" raw)
+  elseif((raw STREQUAL "" OR raw STREQUAL "${default_val}") AND DEFINED ENV{${env_name}} AND NOT "$ENV{${env_name}}" STREQUAL "")
+    string(STRIP "$ENV{${env_name}}" raw)
+  endif()
+  string(STRIP "${raw}" raw)
+  string(LENGTH "${raw}" raw_len)
+  if(raw STREQUAL "")
+    if(require_nonzero)
+      message(FATAL_ERROR "KCDS_RELEASE_BUILD requires a non-zero 64-hex Ed25519 public key in ${label}")
+    endif()
+    set(raw "0000000000000000000000000000000000000000000000000000000000000000")
+  elseif(NOT raw_len EQUAL 64 OR NOT raw MATCHES "^[0-9a-fA-F]+$")
+    message(FATAL_ERROR "${label} must be 64 hexadecimal characters (32-byte Ed25519 public key)")
+  elseif(require_nonzero AND raw MATCHES "^0+$")
+    message(FATAL_ERROR "KCDS_RELEASE_BUILD requires a non-zero 64-hex Ed25519 public key in ${label} (all zeros rejected)")
+  endif()
+  string(TOLOWER "${raw}" raw)
+  set(bytes "")
+  foreach(idx RANGE 0 62 2)
+    string(SUBSTRING "${raw}" ${idx} 2 octet)
+    list(APPEND bytes "0x${octet}")
+  endforeach()
+  list(JOIN bytes "," joined)
+  set(${out_var} "${joined}" PARENT_SCOPE)
+endfunction()
+
+kcds_parse_pubkey_bytes(kcds_master_k1_bytes "KCDS_MASTER_PUBKEY_K1"
+  "${KCDS_MASTER_PUBKEY_K1}" "${KCDS_MASTER_PUBKEY_K1_FILE}" "KCDS_MASTER_PUBKEY_K1"
+  "${KCDS_DEFAULT_MASTER_PUBKEY_K1}" "${KCDS_RELEASE_BUILD}")
+kcds_parse_pubkey_bytes(kcds_master_k2_bytes "KCDS_MASTER_PUBKEY_K2"
+  "${KCDS_MASTER_PUBKEY_K2}" "${KCDS_MASTER_PUBKEY_K2_FILE}" "KCDS_MASTER_PUBKEY_K2"
+  "" FALSE)
+target_compile_definitions(kcd2s_flags INTERFACE
+  "KCDS_MASTER_PUBKEY_K1_BYTES=${kcds_master_k1_bytes}"
+  "KCDS_MASTER_PUBKEY_K2_BYTES=${kcds_master_k2_bytes}")
 
 # ---------------------------------------------------------------------------
 # Tests
