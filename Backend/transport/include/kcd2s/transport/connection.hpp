@@ -23,10 +23,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <unordered_map>
 #include <vector>
 
+#include "kcd2s/core/bits.hpp"
 #include "kcd2s/transport/ack_system.hpp"
 #include "kcd2s/transport/datagram.hpp"
 #include "kcd2s/transport/sequence_buffer.hpp"
@@ -84,6 +86,32 @@ class Connection {
   void queue(std::uint8_t channel, const std::uint8_t* data, std::size_t len);
   void queue(std::uint8_t channel, const std::vector<std::uint8_t>& v) {
     queue(channel, v.data(), v.size());
+  }
+
+  // Replace the most recent unsent unreliable message on `channel` matching `predicate`, or append
+  // a new message if none matches. Returns true when an existing pending message was replaced.
+  // Reliable channels and already-transmitted messages are never modified.
+  template <class Match>
+  bool replace_pending(std::uint8_t channel, const std::uint8_t* data, std::size_t len,
+                       Match&& predicate) {
+    if (len > kMaxMessageBytes || is_reliable_tier(tier_[channel])) {
+      queue(channel, data, len);
+      return false;
+    }
+    ChannelOut& co = out(channel);
+    for (auto it = co.pending.rbegin(); it != co.pending.rend(); ++it) {
+      if (predicate(it->bytes)) {
+        it->bytes.assign(data, data + len);
+        return true;
+      }
+    }
+    queue(channel, data, len);
+    return false;
+  }
+  template <class Match>
+  bool replace_pending(std::uint8_t channel, const std::vector<std::uint8_t>& v,
+                       Match&& predicate) {
+    return replace_pending(channel, v.data(), v.size(), std::forward<Match>(predicate));
   }
 
   // Send due payloads/retransmits immediately. Without a payload, send a fresh transport ACK,
@@ -168,14 +196,16 @@ class Connection {
 
  private:
   struct OutMsg {
-    std::uint16_t seq;
+    std::uint16_t seq = 0;
     std::vector<std::uint8_t> bytes;
     double last_send = -1.0;  // seconds; <0 = never sent yet (send on the next flush)
+    bool acked = false;
   };
   struct ChannelOut {
     std::uint16_t next_seq = 0;
-    std::vector<OutMsg> pending;      // unreliable/sequenced: sent once then cleared
-    std::vector<OutMsg> outstanding;  // reliable: resent until acked
+    std::deque<OutMsg> pending;      // unreliable/sequenced: sent once then cleared
+    std::deque<OutMsg> outstanding;  // reliable: resent until acked (popped from front)
+    std::size_t outstanding_count = 0;
   };
   struct ChannelIn {
     // ReliableOrdered
@@ -206,6 +236,10 @@ class Connection {
     return *found;
   }
 
+  static bool is_reliable_tier(DeliveryTier t) {
+    return t == DeliveryTier::ReliableUnordered || t == DeliveryTier::ReliableOrdered;
+  }
+
   void deliver_inbound(std::uint8_t channel, std::uint16_t seq, std::vector<std::uint8_t>&& bytes,
                        std::vector<DeliveredMessage>& out_msgs);
   void resolve_acked_packet(std::uint16_t packet_seq);
@@ -221,6 +255,13 @@ class Connection {
   // Which reliable (channel, msgSeq) pairs rode in each sent packet, for ack resolution.
   std::unordered_map<std::uint16_t, std::vector<std::pair<std::uint8_t, std::uint16_t>>>
       packet_msgs_;
+
+  // Reusable scratch buffers for flush() to avoid per-tick allocations.
+  wire::Packet flush_packet_;
+  std::vector<std::vector<std::uint8_t>> flush_channel_pool_;
+  std::vector<std::pair<std::uint8_t, std::uint16_t>> flush_mapping_;
+  std::vector<OutMsg*> flush_due_;
+  core::BitWriter flush_writer_;
 
   // Retransmit tuning + instrumentation.
   double rtt_mult_ = 2.0;

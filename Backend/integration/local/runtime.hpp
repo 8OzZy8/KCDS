@@ -5210,12 +5210,16 @@ class Host {
               core::EntityId(number(e, "id")),
               !shown || shown->tag() != sdk::Tag::Bool || shown->as_bool());
         } else if (op == "thirdPerson") {
-          // Which third-person mode one player's camera follows: { id, mode }, the
-          // mode being 0 allowed, 1 disabled, 2 forced.
-          const double mode = number(e, "mode", -1);
-          if (mode >= 0 && mode <= integration::kThirdPersonForced) {
-            server_.send_third_person(core::EntityId(number(e, "id")), std::uint8_t(mode));
-          }
+          // Which third-person mode and limits one player's camera follows: { id, mode, wheel,
+          // farthest }, mode and wheel being the wire's values and farthest metres.
+          const auto within = [&e](const char* name, double most) {
+            return std::clamp(number(e, name), 0.0, most);
+          };
+          integration::ThirdPersonRules rules;
+          rules.mode = std::uint8_t(within("mode", 255));
+          rules.wheel = std::uint8_t(within("wheel", 255));
+          rules.farthest_cm = std::uint16_t(std::lround(within("farthest", 600) * 100));
+          server_.send_third_person(core::EntityId(number(e, "id")), rules);
         } else if (op == "worldRaycast") {
           // A ray for one ready player's game to trace: { id, request, query: 0 the
           // first hit, 1 every hit, start, end, mode: 0 cover, 1 anything, 2 ground, 3 terrain,
@@ -7363,9 +7367,10 @@ class Client {
   bool resources_ready() const {
     return resources_ready_;
   }
-  // The resource runtime failed or ended since it started (it is started anew).
+  // True once the resource runtime failed and no automatic restarts remain.
   bool resource_runtime_failed() const {
-    return runtime_failed_;
+    return runtime_failed_ && (resource_runtime_restarts_ >= kMaxResourceRestarts ||
+                               resource_runtime_executable_.empty());
   }
   // Download progress of the server's client resources for the connecting screen.
   struct ResourceProgress {
@@ -7534,8 +7539,12 @@ class Client {
       std::cout << "CLIENT RESOURCE " << text << std::endl;
   }
   void tick_resource_runtime(double now) {
-    if (!resource_runtime_)
+    if (!resource_runtime_) {
+      if (runtime_ended_at_ >= 0) {
+        restart_resource_runtime(now);
+      }
       return;
+    }
     if (!resource_runtime_->alive()) {
       resources_ready_ = false;
       if (runtime_ended_at_ < 0) {
@@ -7566,11 +7575,21 @@ class Client {
         resource_log("runtime ready");
       } else if (op == "runtimeFailed") {
         resources_ready_ = false;
+        runtime_ready_ = false;
         runtime_failed_ = true;
         const auto* reason = integration::script_field(value, "text");
         resource_log(reason && reason->tag() == sdk::Tag::Str
                          ? "runtime failed: " + reason->as_str()
                          : std::string("runtime failed"));
+        if (runtime_ended_at_ < 0) {
+          runtime_ended_at_ = now;
+        }
+        if (resource_runtime_->alive()) {
+          resource_runtime_->terminate();
+        }
+        resource_runtime_.reset();
+        restart_resource_runtime(now);
+        return;
       } else if (op == "log") {
         const auto* message = integration::script_field(value, "text");
         if (message && message->tag() == sdk::Tag::Str)
@@ -7664,10 +7683,8 @@ class Client {
   // short wait, and the new one loads the server's resources as at the join. A few times only: one
   // that cannot run at all stays ended.
   void restart_resource_runtime(double now) {
-    constexpr double kRestartDelay = 2.0;
-    constexpr int kMaxRestarts = 5;
-    if (resource_runtime_restarts_ >= kMaxRestarts || now - runtime_ended_at_ < kRestartDelay ||
-        resource_runtime_executable_.empty()) {
+    if (resource_runtime_restarts_ >= kMaxResourceRestarts ||
+        now - runtime_ended_at_ < kResourceRestartDelay || resource_runtime_executable_.empty()) {
       return;
     }
     ++resource_runtime_restarts_;
@@ -7680,7 +7697,7 @@ class Client {
     player_ready_sent_ = false;
     resource_progress_.reset();
     resource_log("runtime started again (" + std::to_string(resource_runtime_restarts_) + " of " +
-                 std::to_string(kMaxRestarts) + ")");
+                 std::to_string(kMaxResourceRestarts) + ")");
   }
   // A resourceProgress report with four whole, non-negative counts and done <= total.
   static std::optional<ResourceProgress> read_resource_progress(const sdk::Value& value) {
@@ -7714,6 +7731,8 @@ class Client {
   std::unique_ptr<ScriptProcess> resource_runtime_;
   ProcessText resource_runtime_executable_;
   std::uint32_t resource_runtime_generation_ = 0;
+  static constexpr double kResourceRestartDelay = 2.0;
+  static constexpr int kMaxResourceRestarts = 5;
   int resource_runtime_restarts_ = 0;
   double runtime_ended_at_ = -1;
   std::unique_ptr<resources::DownloadCache> download_cache_;
