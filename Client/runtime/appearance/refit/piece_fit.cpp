@@ -4,7 +4,10 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <optional>
 #include <utility>
+
+#include "hanging.hpp"
 
 namespace kcds::runtime::appearance::refit {
 namespace {
@@ -174,6 +177,10 @@ std::vector<std::uint8_t> fit_piece(const std::vector<std::uint8_t>& bytes,
       widen(shares, options.skirt_room, moved);
     }
   }
+  std::vector<std::optional<Vec3>> hung(skin.joints.size());
+  if (!options.is_simulated && options.worn == Worn::Clothes && !moved.empty()) {
+    hung = hang(skin, carried, field, options.hanging_room, moved);
+  }
   std::vector<std::uint8_t> fitted = with_positions(bytes, skin, moved);
   if (fitted.empty()) {
     return {};
@@ -185,7 +192,9 @@ std::vector<std::uint8_t> fit_piece(const std::vector<std::uint8_t>& bytes,
   std::vector<Vec3> shifts(skin.joints.size(), Vec3{});
   const std::vector<bool> on_head = joints_of_head(skin.joints);
   for (std::size_t index = 0; index < skin.joints.size(); ++index) {
-    if (!carried.hers[index]) {
+    if (hung[index]) {
+      shifts[index] = *hung[index];
+    } else if (!carried.hers[index]) {
       const Matrix34& bind = skin.joints[index].bind;
       const Vec3 place = {bind[3], bind[7], bind[11]};
       Vec3 at_her_head;

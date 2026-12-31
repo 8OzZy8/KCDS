@@ -31,6 +31,8 @@ struct FitOptions {
   bool is_simulated = false;
   // How much wider a simulated skirt is drawn than it is simulated, metres.
   float skirt_room = 0.0f;
+  // The same for a file that holds no skirt but what hangs over one (hanging.hpp).
+  float hanging_room = 0.0f;
 };
 
 // The file `bytes` fitted; empty when it cannot be. `simulated`: the mesh that moves the piece's

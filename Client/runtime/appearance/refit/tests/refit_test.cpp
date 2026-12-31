@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "../body_fit.hpp"
+#include "../hanging.hpp"
 #include "../piece_fit.hpp"
 #include "../skin_file.hpp"
 #include "kcd2s/testkit.hpp"
@@ -541,6 +542,47 @@ KCD2S_TEST(refit, a_skirt_is_drawn_wider_from_its_top_down) {
   KCD2S_CHECK(std::fabs(skin.positions[0] - 0.1f - 0.02f / std::sqrt(5.0f)) < 1e-4f);
   KCD2S_CHECK(skin.positions[2] == 0.3f);
   KCD2S_CHECK(std::fabs(skin.positions[3]) < 1e-6f && std::fabs(skin.positions[4]) < 1e-6f);
+}
+
+KCD2S_TEST(refit, a_pouch_keeps_its_size_and_hangs_outside_her_wider_hips) {
+  const SkinFile his = column(0.10f);
+  const SkinFile hers = column(0.13f);
+  BodyField field;
+  KCD2S_CHECK(field.build(his, his.joints, hers));
+  // 4 cm thick, 2 cm off him, 20 cm down from just under its joint, with a loop held by the hips.
+  SkinFile piece = his;
+  piece.positions.clear();
+  piece.influences.clear();
+  piece.joints.push_back({"pouch_01", 0, kIdentity});
+  piece.joints.back().bind[3] = 0.13f;
+  piece.joints.back().bind[11] = 0.34f;
+  piece.joints.push_back({"pouch_02_end", 2, piece.joints.back().bind});
+  const auto add = [&](float x, float y, float z, std::uint16_t joint) {
+    piece.positions.insert(piece.positions.end(), {x, y, z});
+    piece.influences.push_back({{joint, 0, 0, 0}, {1.0f, 0.0f, 0.0f, 0.0f}});
+  };
+  for (int row = 0; row <= 10; ++row) {
+    for (const float side : {-0.03f, 0.0f, 0.03f}) {
+      add(0.12f, side, 0.32f - 0.02f * float(row), 2);
+      add(0.16f, side, 0.32f - 0.02f * float(row), 3);
+    }
+  }
+  add(0.101f, 0.0f, 0.36f, 0);
+  const Carried carried = carry(piece.joints, his.joints);
+  std::vector<float> places = fit(piece, carried, field, Worn::Clothes);
+  const std::vector<float> loop(places.end() - 3, places.end());
+  const auto shifts = hang(piece, carried, field, 0.02f, places);
+  KCD2S_CHECK(!shifts[0] && !shifts[1] && shifts[2] && shifts[3]);
+  KCD2S_CHECK(std::equal(loop.begin(), loop.end(), places.end() - 3));
+  for (std::size_t row = 0; row <= 10; ++row) {
+    const float* inner = &places[(row * 6 + 2) * 3];
+    const float* outer = inner + 3;
+    KCD2S_CHECK(std::fabs(outer[0] - inner[0] - 0.04f) < 0.001f);
+    // As far off her as it was off him at its joint, with the room of a skirt further down.
+    KCD2S_CHECK(inner[0] > 0.15f - 0.002f && inner[0] < 0.178f);
+  }
+  KCD2S_CHECK(places[(10 * 6 + 2) * 3] > 0.168f);
+  KCD2S_CHECK((*shifts[2])[0] > 0.028f && (*shifts[2])[0] < 0.04f);
 }
 
 namespace {

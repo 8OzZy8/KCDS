@@ -97,7 +97,7 @@ constexpr char kFemaleHead[] = "Objects/characters/humans/female/head/f_head_000
 constexpr char kMaleSkeleton[] = "Objects/characters/humans/male/skeleton/male.chr";
 constexpr char kFemaleSkeleton[] = "Objects/characters/humans/female/skeleton/female.chr";
 // A new fitting gives the cached files a new name.
-constexpr char kFitVersion[] = "19";
+constexpr char kFitVersion[] = "20";
 
 // ICryPak by byte offset in its vtable: FOpen, FReadRaw, FGetSize, FClose, OpenPacks.
 constexpr std::size_t kPakOpen = 288;
@@ -434,8 +434,9 @@ bool fit_element(Direction& direction, const std::string& file_path, const std::
     } else if (part == kFeet) {
       options.worn = Worn::Shoe;
     }
-    if (part == kWaist && direction.made_for == kMale) {
-      options.skirt_room = kSkirtRoom;
+    if (direction.made_for == kMale) {
+      options.skirt_room = part == kWaist ? kSkirtRoom : 0.0f;
+      options.hanging_room = kSkirtRoom;
     }
     options.is_simulated = true;
     done = moved.empty() ||
