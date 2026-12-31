@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <map>
+#include <string_view>
 #include <utility>
 
 #include "../../files/base64.hpp"
@@ -26,6 +27,10 @@ constexpr std::size_t kMostJoints = 4096;
 constexpr double kMostNumber = 100.0;
 constexpr std::size_t kMostBones = 64;
 constexpr std::size_t kLongestJoint = 64;
+constexpr std::size_t kLongestPath = 200;
+constexpr std::size_t kMostThingPieces = 256;
+constexpr float kSmallestThing = 0.1f;
+constexpr float kLargestThing = 10.0f;
 // Metres.
 constexpr float kShortestLimb = 0.001f;
 constexpr float kShortestWay = 0.001f;
@@ -196,6 +201,73 @@ bool read_swings(const json::Value& value, FilePart& part) {
   return true;
 }
 
+// A game path in lower case that ends with `ending`.
+bool read_game_path(const json::Value& value, std::string_view ending, std::string& path) {
+  path = value.string();
+  return path.size() <= kLongestPath && path.starts_with("objects/") && path.ends_with(ending) &&
+         path.find("..") == std::string::npos && kcd2s::integration::is_shape_path(path);
+}
+
+bool read_shown(const json::Value& value, things::Shown& shown) {
+  const std::string name = value.string();
+  shown = name == "pouch" ? things::Shown::WithPouch
+          : name == "bag" ? things::Shown::WithBag
+                          : things::Shown::Always;
+  return shown != things::Shown::Always || name == "always";
+}
+
+bool read_thing(const json::Value& value, things::Thing& thing) {
+  const json::Value& vertices = value.member("vertices");
+  thing.on = value.member("on").string();
+  if (!read_game_path(value.member("from"), ".skin", thing.from) ||
+      !read_game_path(value.member("material"), ".mtl", thing.material) ||
+      !kcd2s::integration::is_shape_model(thing.on) || !vertices.is_array() ||
+      vertices.size() == 0 || vertices.size() > kMostThingPieces ||
+      (value.has("at") && !read_numbers(value.member("at"), thing.at.emplace())) ||
+      (value.has("held") && !read_numbers(value.member("held"), thing.held.emplace())) ||
+      (value.has("bends") && !value.member("bends").is_boolean()) ||
+      (value.has("shown") && !read_shown(value.member("shown"), thing.shown)) ||
+      (value.has("scale") && (!read_number(value.member("scale"), thing.scale) ||
+                              thing.scale < kSmallestThing || thing.scale > kLargestThing))) {
+    return false;
+  }
+  thing.bends = value.member("bends").boolean();
+  // Degrees go beyond the numbers of a body.
+  const json::Value& turn = value.member("turn");
+  if (value.has("turn")) {
+    if (!turn.is_array() || turn.size() != 3) {
+      return false;
+    }
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      if (!turn.at(axis).is_number() || !(std::fabs(turn.at(axis).number()) <= 360.0)) {
+        return false;
+      }
+      thing.turn[axis] = float(turn.at(axis).number());
+    }
+  }
+  for (std::size_t index = 0; index < vertices.size(); ++index) {
+    std::int64_t vertex = 0;
+    if (!vertices.at(index).as_integer(vertex) || vertex < 0 ||
+        vertex >= std::int64_t(kMostVertices)) {
+      return false;
+    }
+    thing.vertices.push_back(std::uint32_t(vertex));
+  }
+  return true;
+}
+
+bool read_things(const json::Value& value, std::vector<things::Thing>& things) {
+  if (!value.is_array() || value.size() > kMostThings) {
+    return false;
+  }
+  for (std::size_t index = 0; index < value.size(); ++index) {
+    if (!read_thing(value.at(index), things.emplace_back())) {
+      return false;
+    }
+  }
+  return true;
+}
+
 using LimbNumbers = std::map<std::string, int>;
 
 bool read_part(const json::Value& value, const LimbNumbers& numbers,
@@ -205,7 +277,8 @@ bool read_part(const json::Value& value, const LimbNumbers& numbers,
       (value.has("moves") && !read_grid(value.member("moves"), part.moves)) ||
       (value.has("hanging") && !read_grid(value.member("hanging"), part.hanging)) ||
       !read_lengths(value.member("lengths"), bones, part.lengths) ||
-      !read_swings(value.member("swings"), part)) {
+      !read_swings(value.member("swings"), part) ||
+      (value.has("things") && !read_things(value.member("things"), part.things))) {
     return false;
   }
   for (const char* what : {"growth", "moves", "hanging", "limbs", "limbMoves", "lengths"}) {

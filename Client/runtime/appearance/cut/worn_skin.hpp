@@ -64,6 +64,9 @@ void drop_unasked(void* manager);
 // refused it.
 bool swap(Worn& worn, void* skin, const std::string& path);
 
+// What the names of the attachments of worn things (things/worn_things.hpp) begin with.
+inline constexpr const char* kThingPrefix = "kcds_thing_";
+
 // How many times a skin of a body was swapped: with the same number no shape lost its weight to a
 // swap.
 unsigned swaps(void* manager);

@@ -11,6 +11,7 @@
 using namespace kcds::runtime::appearance::shape;
 using kcds::runtime::appearance::Vector3;
 namespace refit = kcds::runtime::appearance::refit;
+namespace things = kcds::runtime::appearance::things;
 namespace files = kcds::runtime::files;
 
 namespace {
@@ -182,6 +183,42 @@ KCD2S_TEST(shape_file, a_part_tells_how_joints_swing) {
   KCD2S_CHECK(!read(R"({"version":1,"parts":{"a":{"swings":{},
     "growth":{"from":0,"step":1,"values":[0.1]}}}})",
                     file));
+}
+
+KCD2S_TEST(shape_file, a_part_can_be_things_worn_on_a_garment) {
+  ShapeFile file;
+  const std::string whole = R"({"version":1,"parts":{"pouch":{"things":[{
+    "from":"objects/a/coat.skin","material":"objects/a/coat.mtl","on":"dress_torso.skin",
+    "vertices":[4,9],"at":[0.1,-0.2,0.9],"turn":[0,0,-270],"scale":1.5,"shown":"pouch"}]}}})";
+  KCD2S_CHECK(read(whole, file));
+  KCD2S_CHECK(!file.parts[0].reshapes && file.parts[0].things.size() == 1);
+  const things::Thing placed = file.parts[0].things[0];
+  KCD2S_CHECK(placed.vertices.size() == 2 && placed.scale == 1.5f && placed.turn[2] == -270.0f);
+  KCD2S_CHECK(placed.at && near(*placed.at, {0.1f, -0.2f, 0.9f}));
+  KCD2S_CHECK(placed.shown == things::Shown::WithPouch);
+  const auto with = [&](const std::string& before, const std::string& after) {
+    std::string changed = whole;
+    changed.replace(changed.find(before), before.size(), after);
+    return read(changed, file);
+  };
+  KCD2S_CHECK(with(R"(,"at":[0.1,-0.2,0.9],"turn":[0,0,-270],"scale":1.5,"shown":"pouch")", ""));
+  const things::Thing plain = file.parts[0].things[0];
+  KCD2S_CHECK(!plain.at && plain.scale == 1.0f && plain.shown == things::Shown::Always);
+  KCD2S_CHECK(!with(R"("pouch"}])", R"("never"}])"));
+  KCD2S_CHECK(!plain.held && !plain.bends);
+  KCD2S_CHECK(with(R"("scale":1.5)", R"("held":[0.1,0,1],"bends":true)"));
+  const things::Thing held = file.parts[0].things[0];
+  KCD2S_CHECK(held.held && near(*held.held, {0.1f, 0.0f, 1.0f}) && held.bends);
+  KCD2S_CHECK(!with(R"("scale":1.5)", R"("held":[0.1,0])"));
+  KCD2S_CHECK(!with(R"("scale":1.5)", R"("bends":1)"));
+  KCD2S_CHECK(!with("1.5", "0"));
+  KCD2S_CHECK(!with("-270", "361"));
+  KCD2S_CHECK(!with("[0.1,-0.2,0.9]", "[0,0]"));
+  KCD2S_CHECK(!with("dress_torso.skin", "a/dress.skin"));
+  KCD2S_CHECK(!with("[4,9]", "[-1]"));
+  KCD2S_CHECK(!with("[4,9]", "[]"));
+  KCD2S_CHECK(!with("objects/a/coat.skin", "objects/../coat.skin"));
+  KCD2S_CHECK(!with("objects/a/coat.skin", "c:/coat.skin"));
 }
 
 KCD2S_TEST(shape_file, a_file_can_place_the_vertices_of_a_model) {

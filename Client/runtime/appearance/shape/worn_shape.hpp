@@ -77,6 +77,9 @@ animation::bone_lengths::Lengths shown_lengths(std::uint32_t player);
 // How the layers have its joints swing.
 animation::joint_swings::Swings shown_swings(std::uint32_t player);
 
+// The things the layers have it wear now (FilePart::things), those of parts with any amount.
+std::vector<std::shared_ptr<const things::Thing>> shown_things(std::uint32_t player);
+
 // The game's own path of a skin that is worn with our shapes; any other path as it is.
 std::string original_of(const std::string& path);
 

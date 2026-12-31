@@ -18,6 +18,7 @@
 #include "../appearance/grime.hpp"
 #include "../appearance/outfit.hpp"
 #include "../appearance/visibility.hpp"
+#include "../appearance/things/worn_things.hpp"
 #include "../appearance/worn_bags.hpp"
 #include "../branding/watermark.hpp"
 #include "../camera/free_look.hpp"
@@ -138,6 +139,7 @@ void reset_world_replicas(void* entity_system) {
   kcds::runtime::appearance::inventory_figure::reset();
   kcds::runtime::appearance::cut::reset();
   kcds::runtime::appearance::shape::reset();
+  kcds::runtime::appearance::things::reset();
   kcds::runtime::camera::free_look::reset();
   local_skeleton.store(nullptr);
   owner_overlay_membership.reset();

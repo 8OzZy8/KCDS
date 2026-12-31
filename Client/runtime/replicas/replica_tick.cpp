@@ -36,6 +36,7 @@
 #include "../appearance/head_pieces.hpp"
 #include "../appearance/outfit.hpp"
 #include "../appearance/visibility.hpp"
+#include "../appearance/things/worn_things.hpp"
 #include "../appearance/worn_bags.hpp"
 #include "../buffs/replica_buffs.hpp"
 #include "../carts/placed_carts.hpp"
@@ -357,8 +358,9 @@ void keep_head_pieces(const MirrorEntities& entities, core::EntityId own, void* 
 // The cuts in the clothes the players wear (Player.cutModel, appearance/cut/worn_cut.hpp) and
 // the shapes of the models on them (Player.setModelShape, appearance/shape/worn_shape.hpp): every
 // frame, on the local body and its figure in the inventory, and on every replica.
+// Then the things on their clothes (appearance/things/worn_things.hpp).
 void keep_model_cuts_and_shapes(const MirrorEntities& entities, core::EntityId own,
-                                void* local_entity, void* entity_system) {
+                                void* local_actor, void* local_entity, void* entity_system) {
   const double now = local::clock_seconds();
   const auto player_type = core::type_id("NetworkPlayer");
   struct Wearer {
@@ -369,7 +371,7 @@ void keep_model_cuts_and_shapes(const MirrorEntities& entities, core::EntityId o
   };
   std::vector<Wearer> wearers;
   for (const auto& [id, latest] : entities) {
-    if (latest.type != player_type || latest.fields.size() <= local::ModelShapes) {
+    if (latest.type != player_type || latest.fields.size() <= local::WornBags) {
       continue;
     }
     void* body = local_entity;
@@ -402,8 +404,20 @@ void keep_model_cuts_and_shapes(const MirrorEntities& entities, core::EntityId o
     shown.push_back(player);
   }
   std::sort(shown.begin(), shown.end());
-  kcds::runtime::appearance::inventory_figure::show(
-      kcds::runtime::character_creator::player_figure(), local_entity, std::uint32_t(own));
+  void* figure = kcds::runtime::character_creator::player_figure();
+  kcds::runtime::appearance::inventory_figure::show(figure, local_entity, std::uint32_t(own));
+  for (const Wearer& wearer : wearers) {
+    const auto player = std::uint32_t(wearer.id);
+    const auto things = kcds::runtime::appearance::shape::shown_things(player);
+    const std::int64_t bags = wearer.id == own
+                                  ? kcds::runtime::appearance::worn_bags::capture(local_actor)
+                                  : std::get<std::int64_t>((*wearer.fields)[local::WornBags]);
+    kcds::runtime::appearance::things::show(player, wearer.body, things, bags, now);
+    if (wearer.id == own) {
+      kcds::runtime::appearance::things::show(player, figure, things, bags, now);
+    }
+  }
+  kcds::runtime::appearance::things::keep_shown(now);
   kcds::runtime::appearance::cut::keep_only(shown, now);
   kcds::runtime::appearance::shape::keep_only(shown, now);
 }
@@ -1924,7 +1938,8 @@ void tick_replicas(const Frame& frame, bool& finished) {
     engine_stage = "head pieces";
     keep_head_pieces(entities, own, local_combat_actor.load());
     engine_stage = "model cuts";
-    keep_model_cuts_and_shapes(entities, own, local_entity, entity_system);
+    keep_model_cuts_and_shapes(entities, own, local_combat_actor.load(), local_entity,
+                               entity_system);
     engine_stage = "hand targets";
     keep_hand_targets(entities, own, local_entity, entity_system);
     engine_stage = "lead ropes";

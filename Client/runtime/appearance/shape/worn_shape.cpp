@@ -859,6 +859,32 @@ joint_swings::Swings shown_swings(std::uint32_t player) {
   return body == bodies.end() ? joint_swings::Swings() : swings_of(body->second);
 }
 
+std::vector<std::shared_ptr<const things::Thing>> shown_things(std::uint32_t player) {
+  std::vector<std::shared_ptr<const things::Thing>> shown;
+  const auto known = bodies.find(player);
+  if (known == bodies.end()) {
+    return shown;
+  }
+  std::set<std::string> seen;
+  for (const Layer& layer : known->second.layers) {
+    // The same file in two layers is one set of shapes.
+    if (layer.leaves || !seen.insert(layer_id(layer)).second) {
+      continue;
+    }
+    for (const FilePart& part : layer.file->parts) {
+      const auto weight = known->second.weights.find(shape_name(layer, part.name));
+      if (weight == known->second.weights.end() || weight->second.to <= 0.0f) {
+        continue;
+      }
+      for (const things::Thing& thing : part.things) {
+        // Holds the file as long as somebody has the thing.
+        shown.emplace_back(layer.file, &thing);
+      }
+    }
+  }
+  return shown;
+}
+
 std::string original_of(const std::string& path) {
   const auto known = mounted.find(path);
   return known == mounted.end() ? path : known->second->original;

@@ -83,6 +83,10 @@ if(KCD2S_BUILD_TESTS)
             appearance/shape/tests/over_body_test.cpp appearance/shape/over_body.cpp
             appearance/shape/tests/hung_things_test.cpp appearance/shape/hung_things.cpp
     LIBS kcds::launcher kcd2s::integration)
+  kcd2s_add_test(NAME runtime.things TARGET test_runtime_things
+    SOURCES appearance/things/tests/thing_test.cpp appearance/things/thing.cpp
+            appearance/cut/skin_rewrite.cpp appearance/cut/cut_mesh.cpp
+            appearance/cut/cut_opening.cpp appearance/refit/skin_file.cpp)
   kcd2s_add_test(NAME runtime.distance_lod TARGET test_runtime_distance_lod
     SOURCES replicas/distance_lod_policy_test.cpp)
   kcd2s_add_test(NAME runtime.lod_budget_queue TARGET test_runtime_lod_budget_queue
@@ -1014,6 +1018,8 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            appearance/shape/over_body.cpp
                                            appearance/shape/shaped_skin.cpp
                                            appearance/shape/worn_shape.cpp
+                                           appearance/things/thing.cpp
+                                           appearance/things/worn_things.cpp
                                            appearance/refit/skin_file.cpp
                                            appearance/refit/body_fit.cpp
                                            appearance/refit/women_pieces.cpp)

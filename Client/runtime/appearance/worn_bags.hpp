@@ -30,6 +30,10 @@ bool install(SetGroup set_pouch, SetGroup set_bag, Logger logger);
 // The "wornBags" field of an actor; 0 without one.
 std::int64_t capture(const void* actor);
 
+// Whether the pouch and the bag show by such a field.
+bool pouch_shown(std::int64_t field);
+bool bag_shown(std::int64_t field);
+
 // Keeps the replica of player, drawn as the given character instance, in its owner's state; a
 // field of 0 (not reported yet) leaves it as it is.
 void apply(std::uint32_t player, void* actor, const void* character, std::int64_t field);

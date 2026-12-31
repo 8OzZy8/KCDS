@@ -259,7 +259,10 @@ bool swap(Worn& worn, void* skin, const std::string& path) {
   for (void* material : materials) {
     parts::release(material);
   }
-  if (bound && !binding::draw_now(worn.manager, worn.attachment)) {
+  // A skin on an attachment of ours is never drawn again when its table is taken over here. The
+  // game takes it itself at once.
+  const bool ours = name_of(worn.attachment).rfind(kThingPrefix, 0) == 0;
+  if (bound && !ours && !binding::draw_now(worn.manager, worn.attachment)) {
     game_client::log("CUT %s: its new skin is drawn some frames late", worn.path.c_str());
   }
   if (const auto next = nexts.find(worn.attachment); next != nexts.end()) {

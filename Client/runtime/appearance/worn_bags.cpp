@@ -48,6 +48,14 @@ std::int64_t capture(const void* actor) {
          (state_at(actor, kBagState) ? kBag : 0);
 }
 
+bool pouch_shown(std::int64_t field) {
+  return (field & kPouch) != 0;
+}
+
+bool bag_shown(std::int64_t field) {
+  return (field & kBag) != 0;
+}
+
 void apply(std::uint32_t player, void* actor, const void* character, std::int64_t field) {
   if (!actor || !character || !set_pouch || !set_bag || (field & ~kKnownBits) != 0 ||
       !(field & kKnown)) {
@@ -58,8 +66,8 @@ void apply(std::uint32_t player, void* actor, const void* character, std::int64_
     return;
   }
   told = {actor, character};
-  const bool pouch = (field & kPouch) != 0;
-  const bool bag = (field & kBag) != 0;
+  const bool pouch = pouch_shown(field);
+  const bool bag = bag_shown(field);
   void* groups = static_cast<std::uint8_t*>(actor) + kGroups;
   set_pouch(groups, pouch);
   set_bag(groups, bag);

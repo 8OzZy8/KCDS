@@ -24,6 +24,9 @@ constexpr std::size_t kMostVertices = 65535;
 constexpr std::uint16_t kMesh = 0x1000;
 constexpr std::uint16_t kStream = 0x1016;
 constexpr std::uint16_t kSubsets = 0x1017;
+constexpr std::uint16_t kBones = 0x2000;
+constexpr std::uint16_t kPhysicalBones = 0x2001;
+constexpr std::uint16_t kPhysicalShapes = 0x2003;
 constexpr std::uint16_t kMorphs = 0x2002;
 constexpr std::uint16_t kMorphsVersion = 0x802;
 constexpr std::uint16_t kInnerFaces = 0x2004;
@@ -224,6 +227,20 @@ void normalize(std::array<float, Count>& values, std::size_t first) {
     for (std::size_t axis = 0; axis < 3; ++axis) {
       values[first + axis] /= length;
     }
+  }
+}
+
+void put_weights(Bytes& out, std::size_t at, const refit::Influence& weights) {
+  std::array<int, 4> parts{};
+  int left = 255;
+  for (std::size_t k = 3; k > 0; --k) {
+    parts[k] = int(std::lround(weights.weights[k] * 255.0f));
+    left -= parts[k];
+  }
+  parts[0] = std::max(left, 0);
+  for (std::size_t k = 0; k < 4; ++k) {
+    put(out, at + k * 2, weights.joints[k]);
+    out[at + 8 + k] = std::uint8_t(parts[k]);
   }
 }
 
@@ -467,20 +484,6 @@ class Writer {
     }
   }
 
-  static void put_weights(Bytes& out, std::size_t at, const refit::Influence& weights) {
-    std::array<int, 4> parts{};
-    int left = 255;
-    for (std::size_t k = 3; k > 0; --k) {
-      parts[k] = int(std::lround(weights.weights[k] * 255.0f));
-      left -= parts[k];
-    }
-    parts[0] = std::max(left, 0);
-    for (std::size_t k = 0; k < 4; ++k) {
-      put(out, at + k * 2, weights.joints[k]);
-      out[at + 8 + k] = std::uint8_t(parts[k]);
-    }
-  }
-
   const Bytes& bytes_;
   const Skin& skin_;
   const CutMesh& mesh_;
@@ -653,7 +656,7 @@ void turn(const Vector3& from, const Vector3& to, Vector3& way) {
 }
 
 bool usable_mesh(const Skin& skin, const CutMesh& mesh) {
-  if (mesh.sources.size() < skin.vertices || mesh.sources.size() > kMostVertices ||
+  if (mesh.sources.empty() || mesh.sources.size() > kMostVertices ||
       mesh.positions.size() != mesh.sources.size() * 3 ||
       mesh.triangle_sources.size() * 3 != mesh.indices.size()) {
     return false;
@@ -919,6 +922,114 @@ Bytes settled_skin(const Bytes& bytes, const CutMesh& mesh, const std::vector<fl
     left.triangle_sources.push_back(mesh.triangle_sources[triangle]);
   }
   return left.indices.empty() ? Bytes{} : rewrite_skin(bytes, left, {});
+}
+
+namespace {
+
+Vector3 turned(const std::array<Vector3, 3>& rotation, const Vector3& way) {
+  return {dot(rotation[0], way), dot(rotation[1], way), dot(rotation[2], way)};
+}
+
+// Turns the normals and tangents of a skin.
+void turn_look(Bytes& bytes, const Skin& skin, const std::array<Vector3, 3>& rotation) {
+  if (const auto normals = skin.streams.find(kNormals); normals != skin.streams.end()) {
+    for (std::size_t vertex = 0; vertex < skin.vertices; ++vertex) {
+      const std::size_t at = normals->second.data + vertex * normals->second.size;
+      put(bytes, at, turned(rotation, get<Vector3>(bytes, at)));
+    }
+  }
+  if (const auto tangents = skin.streams.find(kTangents); tangents != skin.streams.end()) {
+    for (std::size_t vertex = 0; vertex < skin.vertices; ++vertex) {
+      // The tangent and the bitangent, each followed by its handedness.
+      for (const std::size_t first : {0, 4}) {
+        const std::size_t at = tangents->second.data + vertex * tangents->second.size + first * 2;
+        const auto packed = get<std::array<std::int16_t, 3>>(bytes, at);
+        const Vector3 way =
+            turned(rotation, {float(packed[0]), float(packed[1]), float(packed[2])});
+        for (std::size_t k = 0; k < 3; ++k) {
+          put(bytes, at + k * 2,
+              std::int16_t(std::lround(std::clamp(way[k], -32767.0f, 32767.0f))));
+        }
+      }
+    }
+  }
+}
+
+}  // namespace
+
+Bytes skin_held_by(const Bytes& bytes, const std::array<Vector3, 3>& rotation, const Bytes& on,
+                   const std::vector<refit::Influence>& influences) {
+  // The groups the game hides a vertex with, but for the first person's.
+  constexpr std::uint8_t kInNoGroup = 0xFE;
+  Skin skin;
+  refit::SkinFile holder;
+  std::vector<Chunk> skeleton;
+  if (!read_skin(bytes, skin) || influences.size() != skin.vertices ||
+      !refit::read_skin(on, holder) || !refit::read_chunks(on, skeleton) ||
+      (skin.inner_data != 0 && skin.inner_vertices != skin.vertices)) {
+    return {};
+  }
+  for (const refit::Influence& influence : influences) {
+    for (std::size_t k = 0; k < 4; ++k) {
+      if (influence.weights[k] > 0.0f && influence.joints[k] >= holder.joints.size()) {
+        return {};
+      }
+    }
+  }
+  Bytes held = bytes;
+  const Stream& bone_map = skin.streams[kBoneMap];
+  for (std::size_t vertex = 0; vertex < skin.vertices; ++vertex) {
+    put_weights(held, bone_map.data + vertex * bone_map.size, influences[vertex]);
+    if (skin.inner_data != 0) {
+      const std::size_t number =
+          skin.inner_map != 0 ? get<std::uint16_t>(bytes, skin.inner_map + vertex * 2) : vertex;
+      const std::size_t at = skin.inner_data + number * kInnerSize;
+      std::memcpy(&held[at + kInnerJoints], influences[vertex].joints.data(), 8);
+      std::memcpy(&held[at + kInnerWeights], influences[vertex].weights.data(), 16);
+    }
+  }
+  if (const auto colours = skin.streams.find(kColours); colours != skin.streams.end()) {
+    for (std::size_t vertex = 0; vertex < skin.vertices; ++vertex) {
+      held[colours->second.data + vertex * colours->second.size + kHidingGroups] |= kInNoGroup;
+    }
+  }
+  turn_look(held, skin, rotation);
+  std::vector<FileChunk> chunks;
+  for (const Chunk& chunk : skin.chunks) {
+    const Bytes* source = &held;
+    Chunk part = chunk;
+    if (chunk.type == kBones || chunk.type == kPhysicalBones || chunk.type == kPhysicalShapes) {
+      const auto same = std::find_if(skeleton.begin(), skeleton.end(),
+                                     [&](const Chunk& other) { return other.type == chunk.type; });
+      if (same == skeleton.end()) {
+        // What it says of the joints before means nothing for these.
+        continue;
+      }
+      source = &on;
+      part = *same;
+    }
+    const auto first = source->begin() + std::ptrdiff_t(part.offset);
+    chunks.push_back(
+        {part.type, part.version, chunk.id, Bytes(first, first + std::ptrdiff_t(part.size))});
+  }
+  const Bytes joined = chunk_file(chunks);
+  // Written once more for the boxes of the joints, which the vertices are in now.
+  Skin whole;
+  SkinSurface surface;
+  if (!read_skin(joined, whole) || !read_surface(joined, surface)) {
+    return {};
+  }
+  CutMesh mesh;
+  mesh.positions = surface.positions;
+  mesh.indices = surface.indices;
+  mesh.sources.resize(whole.vertices);
+  for (std::uint32_t vertex = 0; vertex < whole.vertices; ++vertex) {
+    mesh.sources[vertex].vertices = {vertex, 0, 0};
+  }
+  for (std::uint32_t triangle = 0; triangle < surface.indices.size() / 3; ++triangle) {
+    mesh.triangle_sources.push_back(triangle);
+  }
+  return rewrite_skin(joined, mesh, {});
 }
 
 bool read_shapes(const Bytes& bytes, std::vector<ReadShape>& shapes) {
