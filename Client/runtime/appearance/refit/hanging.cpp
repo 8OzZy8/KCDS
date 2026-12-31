@@ -20,6 +20,9 @@ constexpr float kItself = 0.9f;
 constexpr float kRoomOver = 0.15f;
 // The side that lies against the body tells how far off the thing is to be (metres).
 constexpr float kAgainst = 0.02f;
+// It never leans out more than this for each metre down: a few vertices at much the same height
+// would tell a lean without meaning.
+constexpr float kMostLean = 0.5f;
 constexpr int kRounds = 3;
 constexpr std::size_t kFewest = 3;
 
@@ -105,13 +108,14 @@ struct Line {
   void solve(Way& way) const {
     const float spread = weight * below_below - below * below;
     way.lean = spread > 1e-9f ? (weight * below_out - below * out) / spread : 0.0f;
+    way.lean = std::min(way.lean, kMostLean);
     way.off = (out - way.lean * below) / weight;
     if (way.lean < 0.0f) {
       way.lean = 0.0f;
       way.off = std::max(out / weight, 0.0f);
     } else if (way.off < 0.0f) {
       way.off = 0.0f;
-      way.lean = below_below > 0.0f ? std::max(below_out / below_below, 0.0f) : 0.0f;
+      way.lean = below_below > 0.0f ? std::clamp(below_out / below_below, 0.0f, kMostLean) : 0.0f;
     }
   }
 };
@@ -158,6 +162,8 @@ std::vector<std::optional<std::array<float, 3>>> hang(const SkinFile& piece, con
   std::vector<std::optional<Vec3>> shifts(piece.joints.size());
   const std::vector<std::optional<std::size_t>> things = things_of(piece.joints, carried);
   const std::size_t count = places.size() / 3;
+  // A vertex two things share goes with each of them by its share.
+  const std::vector<float> fitted = places;
   for (std::size_t thing = 0; thing < things.size(); ++thing) {
     if (things[thing] != thing) {
       continue;
@@ -171,7 +177,7 @@ std::vector<std::optional<std::array<float, 3>>> hang(const SkinFile& piece, con
         const Vec3 point = point_of(piece.positions, vertex);
         points.push_back(point);
         for (std::size_t axis = 0; axis < 3; ++axis) {
-          way.shift[axis] += places[vertex * 3 + axis] - point[axis];
+          way.shift[axis] += fitted[vertex * 3 + axis] - point[axis];
         }
       }
     }
@@ -190,8 +196,8 @@ std::vector<std::optional<std::array<float, 3>>> hang(const SkinFile& piece, con
       const Vec3 point = point_of(piece.positions, vertex);
       const Vec3 place = moved(point, way.of(point));
       for (std::size_t axis = 0; axis < 3; ++axis) {
-        float& old = places[vertex * 3 + axis];
-        old += (place[axis] - old) * shares[vertex];
+        const std::size_t at = vertex * 3 + axis;
+        places[at] += (place[axis] - fitted[at]) * shares[vertex];
       }
     }
     for (std::size_t joint = 0; joint < things.size(); ++joint) {

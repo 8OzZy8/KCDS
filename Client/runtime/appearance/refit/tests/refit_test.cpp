@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <limits>
 #include <vector>
 
 #include "../body_fit.hpp"
@@ -145,6 +146,10 @@ KCD2S_TEST(refit, a_copy_changes_only_its_positions) {
     differing += bytes[at] != copy[at] ? 1 : 0;
   }
   KCD2S_CHECK(differing <= 4);
+  // A model with a place that is not a number is not read.
+  moved[0] = std::numeric_limits<float>::quiet_NaN();
+  SkinFile broken;
+  KCD2S_CHECK(!read_skin(with_positions(bytes, skin, moved), broken));
   // A position list of another size gives nothing.
   KCD2S_CHECK(with_positions(bytes, skin, std::vector<float>(3, 0.0f)).empty());
 }
@@ -585,6 +590,41 @@ KCD2S_TEST(refit, a_pouch_keeps_its_size_and_hangs_outside_her_wider_hips) {
   KCD2S_CHECK((*shifts[2])[0] > 0.028f && (*shifts[2])[0] < 0.04f);
 }
 
+KCD2S_TEST(refit, a_vertex_of_two_pouches_does_not_depend_on_their_order) {
+  const SkinFile his = column(0.10f);
+  BodyField field;
+  KCD2S_CHECK(field.build(his, his.joints, column(0.13f)));
+  SkinFile piece = his;
+  piece.positions.clear();
+  piece.influences.clear();
+  for (const char* name : {"pouch_01", "satchel_01"}) {
+    piece.joints.push_back({name, 0, kIdentity});
+    piece.joints.back().bind[11] = 0.34f;
+  }
+  for (int row = 0; row <= 10; ++row) {
+    const float height = 0.32f - 0.02f * float(row);
+    piece.positions.insert(piece.positions.end(), {0.12f, 0.0f, height, 0.0f, 0.12f, height});
+    piece.influences.push_back({{2, 0, 0, 0}, {1.0f, 0.0f, 0.0f, 0.0f}});
+    piece.influences.push_back({{3, 0, 0, 0}, {1.0f, 0.0f, 0.0f, 0.0f}});
+  }
+  piece.positions.insert(piece.positions.end(), {0.09f, 0.09f, 0.2f});
+  piece.influences.push_back({{2, 3, 0, 0}, {0.5f, 0.5f, 0.0f, 0.0f}});
+  SkinFile turned = piece;
+  for (Influence& influence : turned.influences) {
+    for (std::uint16_t& joint : influence.joints) {
+      joint = joint == 2 ? 3 : joint == 3 ? 2 : joint;
+    }
+  }
+  const Carried carried = carry(piece.joints, his.joints);
+  std::vector<float> places = fit(piece, carried, field, Worn::Clothes);
+  std::vector<float> other = places;
+  hang(piece, carried, field, 0.02f, places);
+  hang(turned, carried, field, 0.02f, other);
+  for (std::size_t at = 0; at < places.size(); ++at) {
+    KCD2S_CHECK(std::fabs(places[at] - other[at]) < 1e-5f);
+  }
+}
+
 namespace {
 
 struct Hand {
@@ -822,4 +862,26 @@ KCD2S_TEST(refit, what_hangs_on_the_head_is_of_the_head) {
   }
   const std::vector<bool> wanted = {false, true, true, true, false};
   KCD2S_CHECK(joints_of_head(joints) == wanted);
+}
+
+KCD2S_TEST(refit, the_joints_of_a_raised_hoods_cloth_go_with_its_simulated_vertices) {
+  std::vector<std::uint8_t> bytes = small_skin();
+  const std::size_t first = 16 + 3 * 16 + 32;
+  const std::size_t second = first + 584;
+  std::memcpy(&bytes[first + 312], "Head", 4);
+  bytes[second + 312] = 'V';
+  put_f32(bytes, second + 264 + 11 * 4, 1.6f);
+  const SkinFile hers = head(kHers, 0.0f);
+  BodyField field;
+  KCD2S_CHECK(field.build(head(kHis, 0.0f), hers.joints, hers));
+  KCD2S_CHECK(field.add_heads(head(kHis, 0.0f), hers));
+  SimulatedMesh simulated;
+  simulated.before = {{0.0f, 0.0f, 1.6f}, {0.0f, 0.02f, 1.6f}};
+  simulated.after = {{0.03f, 0.01f, 1.5f}, {0.0f, 0.0f, 0.0f}};
+  FitOptions options;
+  options.worn = Worn::Hood;
+  SkinFile hood;
+  KCD2S_CHECK(read_skin(fit_piece(bytes, hers.joints, field, options, simulated), hood));
+  KCD2S_CHECK(std::fabs(hood.joints[1].bind[3] - 0.03f) < 1e-5f);
+  KCD2S_CHECK(std::fabs(hood.joints[1].bind[11] - 1.5f) < 1e-5f);
 }

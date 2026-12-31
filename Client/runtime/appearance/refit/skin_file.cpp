@@ -49,6 +49,10 @@ T value_at(const std::vector<std::uint8_t>& bytes, std::size_t offset) {
   return value;
 }
 
+bool are_finite(const float* values, std::size_t count) {
+  return std::all_of(values, values + count, [](float value) { return std::isfinite(value); });
+}
+
 bool read_joints(const std::vector<std::uint8_t>& bytes, const Chunk& chunk,
                  std::vector<Joint>& joints) {
   if (chunk.size < kBonesHead || (chunk.size - kBonesHead) % kBoneSize != 0) {
@@ -66,6 +70,9 @@ bool read_joints(const std::vector<std::uint8_t>& bytes, const Chunk& chunk,
       return false;
     }
     std::memcpy(joint.bind.data(), &bytes[record + kBoneBind], sizeof(joint.bind));
+    if (!are_finite(joint.bind.data(), joint.bind.size())) {
+      return false;
+    }
     joints.push_back(joint);
   }
   return !joints.empty();
@@ -205,6 +212,10 @@ bool read_skin(const std::vector<std::uint8_t>& bytes, SkinFile& skin) {
     }
   }
   if (!has_joints || has_positions != has_bone_map || vertex_count != bone_map_count) {
+    return false;
+  }
+  if (!are_finite(skin.positions.data(), skin.positions.size()) ||
+      !are_finite(skin.normals.data(), skin.normals.size())) {
     return false;
   }
   if (!skin.normals.empty() && skin.normals.size() != skin.positions.size()) {

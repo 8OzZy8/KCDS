@@ -29,9 +29,8 @@ std::vector<Vec3> points_of(const std::vector<float>& positions) {
   return points;
 }
 
-// How a joint she lacks moves: with the simulated vertex that drives it, else as the body beside
-// it.
-Vec3 joint_shift(const Vec3& place, const SimulatedMesh& simulated, const BodyField& field) {
+// How the simulated vertex that drives a joint moves, if one does.
+std::optional<Vec3> driven_shift(const Vec3& place, const SimulatedMesh& simulated) {
   float nearest = kDrivenWithin * kDrivenWithin;
   const Vec3* before = nullptr;
   const Vec3* after = nullptr;
@@ -47,15 +46,16 @@ Vec3 joint_shift(const Vec3& place, const SimulatedMesh& simulated, const BodyFi
       after = &simulated.after[vertex];
     }
   }
-  Vec3 shift{};
-  if (before) {
-    for (std::size_t axis = 0; axis < 3; ++axis) {
-      shift[axis] = (*after)[axis] - (*before)[axis];
-    }
-    return shift;
+  if (!before) {
+    return std::nullopt;
   }
+  return Vec3{(*after)[0] - (*before)[0], (*after)[1] - (*before)[1], (*after)[2] - (*before)[2]};
+}
+
+// How a joint she lacks moves with the body beside it.
+Vec3 shift_beside(const Vec3& place, const BodyField& field) {
   float distance = 0.0f;
-  shift = field.surface_move_at(place, distance);
+  Vec3 shift = field.surface_move_at(place, distance);
   const Vec3 move = field.move_at({place[0] + shift[0], place[1] + shift[1], place[2] + shift[2]});
   for (std::size_t axis = 0; axis < 3; ++axis) {
     shift[axis] += move[axis];
@@ -198,13 +198,16 @@ std::vector<std::uint8_t> fit_piece(const std::vector<std::uint8_t>& bytes,
       const Matrix34& bind = skin.joints[index].bind;
       const Vec3 place = {bind[3], bind[7], bind[11]};
       Vec3 at_her_head;
-      if (options.worn == Worn::Hood && on_head[index] && field.on_her_head(place, at_her_head)) {
+      if (const auto driven = driven_shift(place, simulated)) {
+        shifts[index] = *driven;
+      } else if (options.worn == Worn::Hood && on_head[index] &&
+                 field.on_her_head(place, at_her_head)) {
         // A visor turns about its joint, which goes with the helmet.
         for (std::size_t axis = 0; axis < 3; ++axis) {
           shifts[index][axis] = at_her_head[axis] - place[axis];
         }
       } else {
-        shifts[index] = joint_shift(place, simulated, field);
+        shifts[index] = shift_beside(place, field);
       }
     }
   }
