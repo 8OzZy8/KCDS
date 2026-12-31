@@ -6,6 +6,8 @@
 
 #include <windows.h>
 
+#include <array>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -30,6 +32,7 @@ constexpr char kBodyType[] = ".?AVC_Body@clothing@entitymodule@wh@@";
 constexpr char kClothingType[] = ".?AVC_Clothing@clothing@entitymodule@wh@@";
 constexpr char kSkinElementType[] = ".?AVC_SkinElement@clothing@entitymodule@wh@@";
 constexpr char kClothElementType[] = ".?AVC_VClothElement@clothing@entitymodule@wh@@";
+constexpr char kJointElementType[] = ".?AVC_JointElement@clothing@entitymodule@wh@@";
 constexpr char kClothCountType[] =
     ".?AV?$_Ref_count@VC_VClothElement@clothing@entitymodule@wh@@@std@@";
 constexpr char kSkinCountType[] =
@@ -71,7 +74,14 @@ constexpr std::size_t kSimulation = 56;
 constexpr std::size_t kSimulationSet = 64;
 constexpr std::size_t kBlendJoint = 192;
 constexpr std::size_t kBlendJointSet = 200;
-// std::_Ref_count of either element: its vtable, uses, weak uses, the element.
+// C_JointElement: its rotation is a quaternion x, y, z, w; its simulation another object, or none.
+constexpr std::size_t kJoint = 16;
+constexpr std::size_t kJointSet = 24;
+constexpr std::size_t kRotation = 56;
+constexpr std::size_t kRotationSet = 72;
+constexpr std::size_t kJointSimulation = 80;
+constexpr std::size_t kSimulationAxis = 84;
+// std::_Ref_count of a skin or cloth element: its vtable, uses, weak uses, the element.
 constexpr std::size_t kCountSize = 24;
 
 // The parts refitted: head (helmets, coifs and caps), torso, arms, hands, legs, feet, neck (hoods
@@ -115,6 +125,7 @@ const void* skin_element_vtable = nullptr;
 const void* skin_count_vtable = nullptr;
 const void* cloth_element_vtable = nullptr;
 const void* cloth_count_vtable = nullptr;
+const void* joint_element_vtable = nullptr;
 void* pak = nullptr;
 std::string binding_root;
 
@@ -380,8 +391,51 @@ constexpr char kPlain[] = "";
 constexpr char kCloth[] = "cloth_";
 constexpr char kSimulated[] = "simulated_";
 
+// The joints of a component that swing, each with its axis. The game has merged them already with
+// those of the pieces it is derived from.
+std::vector<Swing> swings_of(const void* component) {
+  std::vector<Swing> swings;
+  const auto* end = read<const std::uint8_t*>(component, kElementsEnd);
+  const auto* at = read<const std::uint8_t*>(component, kElementsBegin);
+  for (; joint_element_vtable && at && at < end; at += 16) {
+    const auto* element = read<const std::uint8_t*>(at, 0);
+    if (!element || read<const void*>(element, 0) != joint_element_vtable || !element[kJointSet]) {
+      continue;
+    }
+    const auto* simulation = read<const void*>(element, kJointSimulation);
+    if (!simulation) {
+      continue;
+    }
+    const auto rotation = element[kRotationSet] ? read<std::array<float, 4>>(element, kRotation)
+                                                : std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f};
+    if (const auto axis =
+            turned_axis(read<std::array<float, 3>>(simulation, kSimulationAxis), rotation)) {
+      swings.push_back({text_of(element, kJoint), *axis});
+    }
+  }
+  return swings;
+}
+
+// What tells the fitted files of a model apart that two pieces wear with other axes.
+std::string swings_name(const std::vector<Swing>& swings) {
+  if (swings.empty()) {
+    return {};
+  }
+  std::string text;
+  for (const Swing& swing : swings) {
+    char axis[64];
+    std::snprintf(axis, sizeof(axis), " %.3f %.3f %.3f;", swing.axis[0], swing.axis[1],
+                  swing.axis[2]);
+    text += swing.joint + axis;
+  }
+  char name[24];
+  std::snprintf(name, sizeof(name), "swings_%08x_", static_cast<unsigned>(fnv1a(text)));
+  return name;
+}
+
 // The name of the file of `model` fitted for a use, beside it.
-std::string fitted_name(const Direction& direction, const char* use, const std::string& model) {
+std::string fitted_name(const Direction& direction, const std::string& use,
+                        const std::string& model) {
   const std::size_t slash = model.find_last_of("/\\");
   const std::size_t name = slash == std::string::npos ? 0 : slash + 1;
   return model.substr(0, name) + direction.prefix + use + model.substr(name);
@@ -402,7 +456,7 @@ bool on_head(std::uint32_t part) {
 // from an earlier start. False when it stays as it is: another kind, another part, or a file of it
 // that could not be fitted.
 bool fit_element(Direction& direction, const std::string& file_path, const std::uint8_t* element,
-                 bool cloth, FittedNames& names) {
+                 bool cloth, const std::vector<Swing>& swings, FittedNames& names) {
   const std::string model = element[kModelSet] ? text_of(element, kModel) : "";
   const auto part = read<std::uint32_t>(element, kPart);
   if (model.empty() || !body_part(part) || !pak || binding_root.empty() || refit_folder().empty()) {
@@ -417,7 +471,16 @@ bool fit_element(Direction& direction, const std::string& file_path, const std::
   const std::string folder = kCharacters + file_path;
   const std::string simulation =
       cloth && element[kSimulationSet] ? text_of(element, kSimulation) : "";
-  names.model = fitted_name(direction, simulation.empty() ? kPlain : kCloth, model);
+  FitOptions options;
+  if (part == kNeck || on_head(part)) {
+    options.worn = Worn::Hood;
+  } else if (part == kFeet) {
+    options.worn = Worn::Shoe;
+  } else {
+    options.swings = swings;
+  }
+  names.model = fitted_name(
+      direction, (simulation.empty() ? kPlain : kCloth) + swings_name(options.swings), model);
   const std::string drawn = folder + names.model;
   std::string moved;
   if (!simulation.empty()) {
@@ -428,12 +491,6 @@ bool fit_element(Direction& direction, const std::string& file_path, const std::
   bool done = kept(drawn) && (moved.empty() || kept(moved));
   if (!done) {
     SimulatedMesh simulated;
-    FitOptions options;
-    if (part == kNeck || on_head(part)) {
-      options.worn = Worn::Hood;
-    } else if (part == kFeet) {
-      options.worn = Worn::Shoe;
-    }
     if (direction.made_for == kMale) {
       options.skirt_room = part == kWaist ? kSkirtRoom : 0.0f;
       options.hanging_room = kSkirtRoom;
@@ -488,6 +545,7 @@ Fitted make_fitted(Direction& direction, void* component) {
     void* shared[2];
   };
   std::vector<Swap> swaps;
+  const std::vector<Swing> swings = swings_of(component);
   bool skirt = false;
   bool over_body = false;
   auto* begin = read<std::uint8_t*>(component, kElementsBegin);
@@ -506,7 +564,7 @@ Fitted make_fitted(Direction& direction, void* component) {
     const auto part = read<std::uint32_t>(element, kPart);
     const bool keeps_body = element[kModelSet] && keeps_her_body(direction, part);
     FittedNames names;
-    if (!fit_element(direction, file_path, element, cloth, names)) {
+    if (!fit_element(direction, file_path, element, cloth, swings, names)) {
       if (!keeps_body) {
         continue;
       }
@@ -571,6 +629,10 @@ bool install(const Natives& given, Logger logger) {
   cloth_count_vtable = vtable_of(kClothCountType);
   if (!cloth_element_vtable || !cloth_count_vtable) {
     log_line("REFIT the cloth element was not found: cloth stays as made");
+  }
+  joint_element_vtable = vtable_of(kJointElementType);
+  if (!joint_element_vtable) {
+    log_line("REFIT the joint element was not found: pouches can swing into a woman's skirt");
   }
   if (!undrawn::install(vtable_of(kBodyType), natives.merge_features, logger)) {
     log_line("REFIT the undrawn parts were not found: some of a man's piece show on a woman");

@@ -129,9 +129,10 @@ class BodyField {
 
   // Where a point at his neck lies at hers: about the neck's narrowest place, by the size of the
   // two there; further down on the chest by no size. `share`: how much a point there goes with the
-  // neck, 1 round it down to 0 on the shoulders. False without heads or away from the neck.
-  bool on_her_neck(const std::array<float, 3>& point, std::array<float, 3>& place,
-                   float& share) const;
+  // neck, 1 round it down to 0 on the shoulders. What is worn over clothes stands off the neck all
+  // round and goes with it as far as it does. False without heads or away from the neck.
+  bool on_her_neck(const std::array<float, 3>& point, bool over_clothes,
+                   std::array<float, 3>& place, float& share) const;
 
   // As off_him() and off_her(), for the skin of the heads.
   bool off_his_head(const std::array<float, 3>& point, float& off,

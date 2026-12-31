@@ -20,6 +20,7 @@ KCD2S_TEST(shape_layers, a_layer_is_for_the_models_it_names) {
   KCD2S_CHECK(is_for(all, coat) && is_for(one, coat));
   KCD2S_CHECK(is_for(one, "Objects\\kcds_female_Coat01_m_torso.skin"));
   KCD2S_CHECK(is_for(one, "objects/kcds_female_cloth_coat01_m_torso.skin"));
+  KCD2S_CHECK(is_for(one, "objects/kcds_female_cloth_swings_0123abcd_coat01_m_torso.skin"));
   KCD2S_CHECK(is_for(one, "objects/kcds_male_simulated_coat01_m_torso.skin"));
   KCD2S_CHECK(!is_for(one, "objects/coat02_m_torso.skin"));
   KCD2S_CHECK(layers_for({all, one}, coat).size() == 2);

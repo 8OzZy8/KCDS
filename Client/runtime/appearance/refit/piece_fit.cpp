@@ -179,7 +179,7 @@ std::vector<std::uint8_t> fit_piece(const std::vector<std::uint8_t>& bytes,
   }
   std::vector<std::optional<JointMove>> hung(skin.joints.size());
   if (!options.is_simulated && options.worn == Worn::Clothes && !moved.empty()) {
-    hung = hang(skin, carried, field, options.hanging_room, moved);
+    hung = hang(skin, carried, field, options.hanging_room, options.swings, moved);
   }
   std::vector<std::uint8_t> fitted = with_positions(bytes, skin, moved);
   if (fitted.empty()) {

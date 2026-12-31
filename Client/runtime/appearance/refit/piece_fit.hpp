@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "body_fit.hpp"
+#include "hanging.hpp"
 #include "skin_file.hpp"
 
 namespace kcds::runtime::appearance::refit {
@@ -33,6 +34,7 @@ struct FitOptions {
   float skirt_room = 0.0f;
   // The same for a file that holds no skirt but what hangs over one (hanging.hpp).
   float hanging_room = 0.0f;
+  std::vector<Swing> swings;
 };
 
 // The file `bytes` fitted; empty when it cannot be. `simulated`: the mesh that moves the piece's

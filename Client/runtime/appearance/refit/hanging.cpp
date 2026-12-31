@@ -1,6 +1,7 @@
 #include "hanging.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <string>
@@ -23,8 +24,6 @@ constexpr float kAgainst = 0.02f;
 // It never leans out more than this for each metre down: a few vertices at much the same height
 // would tell a lean without meaning.
 constexpr float kMostLean = 0.5f;
-// The axis of a joint, a column of its bind pose, that the weight of the thing turns down.
-constexpr std::size_t kSwingsBy = 0;
 // An axis that points down less than this is not the one the thing hangs along.
 constexpr float kFarthest = 0.5f;
 constexpr int kRounds = 3;
@@ -77,9 +76,25 @@ std::vector<std::optional<std::size_t>> things_of(const std::vector<Joint>& join
   return things;
 }
 
+// The game looks joints up without regard to the case of their names.
+bool same_name(const std::string& one, const std::string& other) {
+  return std::equal(
+      one.begin(), one.end(), other.begin(), other.end(),
+      [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); });
+}
+
 // The least turn that brings the axis a joint swings by to the vertical.
-std::array<float, 9> upright(const Matrix34& bind) {
-  const Vec3 axis = {bind[kSwingsBy], bind[4 + kSwingsBy], bind[8 + kSwingsBy]};
+std::array<float, 9> upright(const Joint& joint, const std::vector<Swing>& swings) {
+  const auto swing = std::find_if(swings.begin(), swings.end(), [&](const Swing& one) {
+    return same_name(one.joint, joint.name);
+  });
+  if (swing == swings.end()) {
+    return JointMove{}.turn;
+  }
+  Vec3 axis{};
+  for (std::size_t k = 0; k < 9; ++k) {
+    axis[k / 3] += joint.bind[k / 3 * 4 + k % 3] * swing->axis[k % 3];
+  }
   const float cosine = -axis[2];
   if (cosine <= kFarthest) {
     return JointMove{}.turn;
@@ -174,8 +189,27 @@ void lean_out(const std::vector<Vec3>& points, const BodyField& field, float roo
 
 }  // namespace
 
+std::optional<Vec3> turned_axis(const Vec3& axis, const std::array<float, 4>& rotation) {
+  const auto cross = [](const Vec3& a, const Vec3& b) {
+    return Vec3{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+  };
+  const Vec3 about = {rotation[0], rotation[1], rotation[2]};
+  const Vec3 once = cross(about, axis);
+  const Vec3 twice = cross(about, once);
+  Vec3 turned{};
+  for (std::size_t k = 0; k < 3; ++k) {
+    turned[k] = axis[k] + 2.0f * (rotation[3] * once[k] + twice[k]);
+  }
+  const float size = std::hypot(turned[0], turned[1], turned[2]);
+  if (!std::isfinite(size) || size < 1e-4f) {
+    return std::nullopt;
+  }
+  return Vec3{turned[0] / size, turned[1] / size, turned[2] / size};
+}
+
 std::vector<std::optional<JointMove>> hang(const SkinFile& piece, const Carried& carried,
                                            const BodyField& field, float room,
+                                           const std::vector<Swing>& swings,
                                            std::vector<float>& places) {
   std::vector<std::optional<JointMove>> moves(piece.joints.size());
   const std::vector<std::optional<std::size_t>> things = things_of(piece.joints, carried);
@@ -221,7 +255,7 @@ std::vector<std::optional<JointMove>> hang(const SkinFile& piece, const Carried&
     for (std::size_t joint = 0; joint < things.size(); ++joint) {
       if (things[joint] == thing) {
         const Matrix34& bind = piece.joints[joint].bind;
-        moves[joint] = {way.of({bind[3], bind[7], bind[11]}), upright(bind)};
+        moves[joint] = {way.of({bind[3], bind[7], bind[11]}), upright(piece.joints[joint], swings)};
       }
     }
   }

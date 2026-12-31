@@ -14,7 +14,9 @@
 // vtable slot 1) whose body-part skins and cloths are copies of the originals' elements with a
 // model of their own beside the original file: kcds_female_<name>.skin on a woman and
 // kcds_male_<name>.skin on a man, the original moved onto that body (with cloth_ or simulated_
-// before the name for the two meshes of a cloth, as a piece can wear one model both ways). Those
+// before the name for the two meshes of a cloth, as a piece can wear one model both ways, and
+// swings_<hash>_ for what hangs from the belt, see hanging.hpp: a joint element, C_JointElement, 96
+// bytes, holds the name of the joint, how it is turned and by which axis it swings). Those
 // files are written once as small packs in %TEMP%\kcds-characters\refit (kept for the next start)
 // and mounted as the female skeleton's pack is. A copy of a woman's skirt for a man also hides the
 // waist of the hose under it, as his own tunics do: the groups of body and clothing vertices a

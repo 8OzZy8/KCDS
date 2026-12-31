@@ -576,7 +576,8 @@ KCD2S_TEST(refit, a_pouch_keeps_its_size_and_hangs_outside_her_wider_hips) {
   const Carried carried = carry(piece.joints, his.joints);
   std::vector<float> places = fit(piece, carried, field, Worn::Clothes);
   const std::vector<float> loop(places.end() - 3, places.end());
-  const auto shifts = hang(piece, carried, field, 0.02f, places);
+  const std::vector<Swing> swings = {{"Pouch_01", {1.0f, 0.0f, 0.0f}}};
+  const auto shifts = hang(piece, carried, field, 0.02f, swings, places);
   KCD2S_CHECK(!shifts[0] && !shifts[1] && shifts[2] && shifts[3]);
   KCD2S_CHECK(std::equal(loop.begin(), loop.end(), places.end() - 3));
   for (std::size_t row = 0; row <= 10; ++row) {
@@ -593,6 +594,16 @@ KCD2S_TEST(refit, a_pouch_keeps_its_size_and_hangs_outside_her_wider_hips) {
   KCD2S_CHECK(std::fabs(turn[0] * 0.6f - turn[2] * 0.8f) < 1e-5f);
   KCD2S_CHECK(std::fabs(turn[3] * 0.6f - turn[5] * 0.8f) < 1e-5f);
   KCD2S_CHECK(std::fabs(turn[6] * 0.6f - turn[8] * 0.8f + 1.0f) < 1e-5f);
+  // One that does not swing stays as it was.
+  KCD2S_CHECK(shifts[3]->turn == JointMove{}.turn);
+}
+
+KCD2S_TEST(refit, an_axis_goes_with_the_rotation_of_its_joint) {
+  // A quarter turn about z.
+  const float half = std::sqrt(0.5f);
+  const auto turned = turned_axis({0.4f, 0.0f, 0.0f}, {0.0f, 0.0f, half, half});
+  KCD2S_CHECK(turned && std::fabs((*turned)[0]) < 1e-5f && std::fabs((*turned)[1] - 1.0f) < 1e-5f);
+  KCD2S_CHECK(!turned_axis({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}));
 }
 
 KCD2S_TEST(refit, a_vertex_of_two_pouches_does_not_depend_on_their_order) {
@@ -623,8 +634,8 @@ KCD2S_TEST(refit, a_vertex_of_two_pouches_does_not_depend_on_their_order) {
   const Carried carried = carry(piece.joints, his.joints);
   std::vector<float> places = fit(piece, carried, field, Worn::Clothes);
   std::vector<float> other = places;
-  hang(piece, carried, field, 0.02f, places);
-  hang(turned, carried, field, 0.02f, other);
+  hang(piece, carried, field, 0.02f, {}, places);
+  hang(turned, carried, field, 0.02f, {}, other);
   for (std::size_t at = 0; at < places.size(); ++at) {
     KCD2S_CHECK(std::fabs(places[at] - other[at]) < 1e-5f);
   }
@@ -945,17 +956,20 @@ KCD2S_TEST(refit, a_collar_takes_the_size_of_her_neck) {
   std::array<float, 3> place{};
   float share = 0.0f;
   // Without the skins of the heads there is no neck.
-  KCD2S_CHECK(!field.on_her_neck({0.07f, 0.02f, 1.5f}, place, share));
+  KCD2S_CHECK(!field.on_her_neck({0.07f, 0.02f, 1.5f}, false, place, share));
   field.add_heads(neck(his, 0.0f), hers);
 
   // At the narrowest place a point goes to hers, as far off as the necks differ.
-  KCD2S_CHECK(field.on_her_neck({0.062f, 0.02f, 1.5f}, place, share));
+  KCD2S_CHECK(field.on_her_neck({0.062f, 0.02f, 1.5f}, false, place, share));
   KCD2S_CHECK(share > 0.99f);
   KCD2S_CHECK(std::fabs(place[0] - 0.05f) < 0.003f && std::fabs(place[1] + 0.01f) < 0.003f);
   KCD2S_CHECK(std::fabs(place[2] - 1.41f) < 0.006f);
+  // A lowered hood stands farther off than a collar and gets as much narrower.
+  KCD2S_CHECK(field.on_her_neck({0.16f, 0.02f, 1.5f}, true, place, share));
+  KCD2S_CHECK(share > 0.99f && std::fabs(place[0] - 0.16f * 0.8f) < 0.006f);
   // The shoulders and the belly do not go with the neck.
-  KCD2S_CHECK(!field.on_her_neck({0.2f, 0.02f, 1.5f}, place, share));
-  KCD2S_CHECK(!field.on_her_neck({0.0f, 0.1f, 1.1f}, place, share));
+  KCD2S_CHECK(!field.on_her_neck({0.2f, 0.02f, 1.5f}, false, place, share));
+  KCD2S_CHECK(!field.on_her_neck({0.0f, 0.1f, 1.1f}, false, place, share));
 
   // The collar reaches as far up her neck as it did up his, in the size of the neck, and no
   // vertex of it lies above one that was above it.

@@ -123,6 +123,11 @@ constexpr float kNeckLeft = 0.18f;
 // The same to the sides, in radii of the neck.
 constexpr float kRoundNeck = 1.4f;
 constexpr float kOffNeck = 2.3f;
+// Both for a hood: how far a lowered one stands off the neck, and it ends higher up.
+constexpr float kRoundHood = 3.0f;
+constexpr float kOffHood = 4.5f;
+constexpr float kHoodWhole = 0.05f;
+constexpr float kHoodLeft = 0.13f;
 
 template <class Cell>
 Cell skin_cell(const Vec3& point) {
@@ -781,7 +786,7 @@ BodyField::Neck BodyField::neck_of(const Skin& body, const Skin& head,
   return neck;
 }
 
-bool BodyField::on_her_neck(const Vec3& point, Vec3& place, float& share) const {
+bool BodyField::on_her_neck(const Vec3& point, bool over_clothes, Vec3& place, float& share) const {
   if (!his_neck_.found || !her_neck_.found) {
     return false;
   }
@@ -792,13 +797,17 @@ bool BodyField::on_her_neck(const Vec3& point, Vec3& place, float& share) const 
   const Vec3 from = minus(point, his_neck_.middle);
   const float below = -from[2];
   const float aside = std::hypot(from[0], from[1]) / his_neck_.radius;
-  share = even((kNeckLeft - below) / (kNeckLeft - kNeckWhole)) *
-          even((kOffNeck - aside) / (kOffNeck - kRoundNeck));
+  const auto fading = [&](float at, float whole, float left) {
+    return even((left - at) / (left - whole));
+  };
+  share = over_clothes ? fading(below, kHoodWhole, kHoodLeft) * fading(aside, kRoundHood, kOffHood)
+                       : fading(below, kNeckWhole, kNeckLeft) * fading(aside, kRoundNeck, kOffNeck);
   if (share <= 0.0f) {
     return false;
   }
   const float size = her_neck_.radius / his_neck_.radius;
-  const float by = size + (1.0f - size) * even((below - kNeckWhole) / (kNeckEnds - kNeckWhole));
+  const float by =
+      over_clothes ? size : 1.0f - (1.0f - size) * fading(below, kNeckWhole, kNeckEnds);
   place = plus(her_neck_.middle, from, by);
   return true;
 }
@@ -1000,7 +1009,7 @@ std::vector<float> fit(const SkinFile& piece, const Carried& carried, const Body
     places[vertex] = plus(on_her, field.move_at(on_her, holds[vertex].finger), 1.0f);
     Vec3 on_neck;
     float share = 0.0f;
-    const bool at_neck = field.on_her_neck(points[vertex], on_neck, share);
+    const bool at_neck = field.on_her_neck(points[vertex], worn == Worn::Hood, on_neck, share);
     if (at_neck) {
       places[vertex] = plus(places[vertex], minus(on_neck, places[vertex]), share);
     }
