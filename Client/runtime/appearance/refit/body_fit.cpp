@@ -102,6 +102,13 @@ constexpr int kOutRounds = 3;
 constexpr float kMostOut = 0.05f;
 // A foot is at least this large each way, or the body has none.
 constexpr float kLeastFoot = 0.02f;
+// The same for a head and each part of it.
+constexpr float kLeastHead = 0.05f;
+// The shares of a head's height up to which it is face and ears, and from which it is skull.
+constexpr float kFaceEnds = 0.6f;
+constexpr float kSkullBegins = 0.7f;
+// From here on a piece goes with the skull alone.
+constexpr float kAllSkull = 0.9f;
 
 template <class Cell>
 Cell skin_cell(const Vec3& point) {
@@ -167,6 +174,7 @@ Matrix34 blended(const Influence& influence, const std::vector<Matrix34>& carrie
 constexpr const char* kHands[] = {"LeftHand", "RightHand"};
 constexpr const char* kFeet[] = {"LeftFoot", "RightFoot"};
 constexpr const char* kToes[] = {"LeftToeBase", "RightToeBase"};
+constexpr const char* kHead = "Head";
 constexpr const char* kFingers[] = {"Thumb", "Index", "Middle", "Ring", "Pinky"};
 
 // What a vertex held by this joint alone is held by.
@@ -197,10 +205,25 @@ bool together(int one, int other) {
 
 }  // namespace
 
+std::vector<bool> joints_of_head(const std::vector<Joint>& joints) {
+  std::vector<bool> all(joints.size(), false);
+  // Parents come before their children in the file.
+  for (std::size_t index = 0; index < joints.size(); ++index) {
+    const int parent = joints[index].parent;
+    all[index] = joints[index].name == kHead ||
+                 (parent >= 0 && std::size_t(parent) < index && all[std::size_t(parent)]);
+  }
+  return all;
+}
+
 std::vector<Hold> holds_of(const SkinFile& skin) {
   std::vector<Hold> joints;
   for (const Joint& joint : skin.joints) {
     joints.push_back(hold_of(joint.name));
+  }
+  const std::vector<bool> on_head = joints_of_head(skin.joints);
+  for (std::size_t index = 0; index < joints.size(); ++index) {
+    joints[index].head = on_head[index] ? 1.0f : 0.0f;
   }
   std::vector<Hold> holds(skin.positions.size() / 3);
   for (std::size_t vertex = 0; vertex < std::min(holds.size(), skin.influences.size()); ++vertex) {
@@ -216,6 +239,7 @@ std::vector<Hold> holds_of(const SkinFile& skin) {
       total += weight;
       holds[vertex].hand += weight * joint.hand;
       holds[vertex].foot += weight * joint.foot;
+      holds[vertex].head += weight * joint.head;
       if (weight > heaviest) {
         heaviest = weight;
         holds[vertex].finger = joint.finger;
@@ -225,6 +249,7 @@ std::vector<Hold> holds_of(const SkinFile& skin) {
     if (total > 0.0f) {
       holds[vertex].hand /= total;
       holds[vertex].foot /= total;
+      holds[vertex].head /= total;
     }
   }
   return holds;
@@ -604,6 +629,83 @@ bool BodyField::on_her_foot(const Vec3& point, int side, Vec3& place) const {
   return true;
 }
 
+BodyField::Head BodyField::head_of(const Skin& head) {
+  Head box;
+  constexpr float kFar = std::numeric_limits<float>::max();
+  box.bottom = kFar;
+  box.top = -kFar;
+  box.face = {{kFar, kFar}, {-kFar, -kFar}};
+  box.skull = box.face;
+  // The neck is in the same skin.
+  const auto held = [&](std::size_t vertex) { return head.holds[vertex].head >= 0.5f; };
+  for (std::size_t vertex = 0; vertex < head.points.size(); ++vertex) {
+    if (held(vertex)) {
+      box.bottom = std::min(box.bottom, head.points[vertex][2]);
+      box.top = std::max(box.top, head.points[vertex][2]);
+    }
+  }
+  const float height = box.top - box.bottom;
+  if (!(height > kLeastHead)) {
+    return box;
+  }
+  for (std::size_t vertex = 0; vertex < head.points.size(); ++vertex) {
+    const Vec3& point = head.points[vertex];
+    const float up = (point[2] - box.bottom) / height;
+    if (!held(vertex) || (up > kFaceEnds && up < kSkullBegins)) {
+      continue;
+    }
+    Head::Outline& part = up <= kFaceEnds ? box.face : box.skull;
+    for (std::size_t axis = 0; axis < 2; ++axis) {
+      part.low[axis] = std::min(part.low[axis], point[axis]);
+      part.high[axis] = std::max(part.high[axis], point[axis]);
+    }
+  }
+  box.found = true;
+  for (const Head::Outline* part : {&box.face, &box.skull}) {
+    for (std::size_t axis = 0; axis < 2; ++axis) {
+      box.found = box.found && part->high[axis] - part->low[axis] > kLeastHead;
+    }
+  }
+  return box;
+}
+
+bool BodyField::add_heads(const SkinFile& his_head, const SkinFile& her_head) {
+  his_head_.take(his_head);
+  her_head_.take(her_head);
+  his_head_box_ = head_of(his_head_);
+  her_head_box_ = head_of(her_head_);
+  return has_heads();
+}
+
+bool BodyField::on_her_head(const Vec3& point, Vec3& place) const {
+  const Head& his = his_head_box_;
+  const Head& hers = her_head_box_;
+  if (!has_heads()) {
+    return false;
+  }
+  const float up = (point[2] - his.bottom) / (his.top - his.bottom);
+  const float upper = std::clamp((up - kFaceEnds) / (kAllSkull - kFaceEnds), 0.0f, 1.0f);
+  const float skull = upper * upper * (3.0f - 2.0f * upper);
+  const auto stretched = [&](const Head::Outline& from, const Head::Outline& to, std::size_t axis) {
+    const float size = (to.high[axis] - to.low[axis]) / (from.high[axis] - from.low[axis]);
+    return to.low[axis] + (point[axis] - from.low[axis]) * size;
+  };
+  for (std::size_t axis = 0; axis < 2; ++axis) {
+    place[axis] = stretched(his.face, hers.face, axis) * (1.0f - skull) +
+                  stretched(his.skull, hers.skull, axis) * skull;
+  }
+  place[2] = hers.bottom + up * (hers.top - hers.bottom);
+  return true;
+}
+
+bool BodyField::off_his_head(const Vec3& point, float& off, Vec3& normal) const {
+  return his_head_.off(point, kNoFinger, off, normal);
+}
+
+bool BodyField::off_her_head(const Vec3& point, float& off, Vec3& normal) const {
+  return her_head_.off(point, kNoFinger, off, normal);
+}
+
 bool BodyField::off_him(const Vec3& point, int finger, float& off, Vec3& normal) const {
   return his_.off(point, finger, off, normal);
 }
@@ -716,6 +818,27 @@ void bring_out(const Vec3& point, const Hold& hold, const BodyField& field, bool
   place = plus(place, minus(out, place), whole);
 }
 
+// The same for what her head holds. It has the size of her head already, and a helmet with a dent
+// for every feature of a face would be no helmet: only what would touch her is brought out.
+void bring_off_head(const Vec3& point, const BodyField& field, Vec3& place) {
+  const FieldSettings& settings = field.settings();
+  float off = 0.0f;
+  Vec3 normal;
+  if (!field.off_his_head(point, off, normal)) {
+    return;
+  }
+  const float wanted = least_off(off, 0.0f, settings);
+  const float whole = std::clamp(2.0f + off / settings.sunk, 0.0f, 1.0f);
+  Vec3 out = place;
+  for (int round = 0; round < kOutRounds; ++round) {
+    if (!field.off_her_head(out, off, normal) || off >= wanted) {
+      break;
+    }
+    out = plus(out, normal, std::min(wanted - off, kMostOut / float(kOutRounds)));
+  }
+  place = plus(place, minus(out, place), whole);
+}
+
 }  // namespace
 
 std::vector<float> fit(const SkinFile& piece, const Carried& carried, const BodyField& field,
@@ -747,6 +870,12 @@ std::vector<float> fit(const SkinFile& piece, const Carried& carried, const Body
     if (worn == Worn::Shoe && holds[vertex].foot > 0.0f &&
         field.on_her_foot(points[vertex], holds[vertex].side, on_foot)) {
       places[vertex] = plus(places[vertex], minus(on_foot, places[vertex]), holds[vertex].foot);
+    }
+    Vec3 on_head;
+    if (worn == Worn::Hood && holds[vertex].head > 0.0f &&
+        field.on_her_head(points[vertex], on_head)) {
+      bring_off_head(points[vertex], field, on_head);
+      places[vertex] = plus(places[vertex], minus(on_head, places[vertex]), holds[vertex].head);
     }
   }
   std::vector<float> out;

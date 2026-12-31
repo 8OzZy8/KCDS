@@ -640,3 +640,117 @@ KCD2S_TEST(refit, a_shoe_keeps_its_shape_and_the_room_before_her_toes) {
     KCD2S_CHECK(between(fitted, vertex, made_for_her.positions, vertex) < 0.002f);
   }
 }
+
+namespace {
+
+// The size of a head: a skull `skull` wide above ears `ears` wide, `height` high from the chin at
+// `chin` on.
+struct HeadSize {
+  float skull = 0.0f;
+  float ears = 0.0f;
+  float depth = 0.0f;
+  float chin = 0.0f;
+  float height = 0.0f;
+};
+
+// Rings of a head, `off` metres off its skin. Below the chin its neck goes on, held by the neck;
+// the last vertex hangs on a visor of its own.
+SkinFile head(const HeadSize& size, float off) {
+  SkinFile skin;
+  const char* names[] = {"Neck", "Head", "visor"};
+  for (int joint = 0; joint < 3; ++joint) {
+    Joint one;
+    one.name = names[joint];
+    one.parent = joint - 1;
+    one.bind = kIdentity;
+    one.bind[11] = size.chin;
+    skin.joints.push_back(one);
+  }
+  const auto add = [&](const float(&place)[3], const float(&normal)[3], std::uint16_t joint) {
+    skin.positions.insert(skin.positions.end(), place, place + 3);
+    skin.normals.insert(skin.normals.end(), normal, normal + 3);
+    Influence influence;
+    influence.joints = {joint, 0, 0, 0};
+    influence.weights = {1.0f, 0.0f, 0.0f, 0.0f};
+    skin.influences.push_back(influence);
+  };
+  constexpr int kAround = 48;
+  for (int ring = -5; ring <= 20; ++ring) {
+    const float up = float(ring) / 20.0f;
+    const float width = up < 0.65f ? size.ears : size.skull;
+    for (int step = 0; step < kAround; ++step) {
+      const float angle = 2.0f * 3.14159265f * float(step) / float(kAround);
+      const float normal[3] = {std::cos(angle), std::sin(angle), 0.0f};
+      const float place[3] = {normal[0] * (width / 2 + off), normal[1] * (size.depth / 2 + off),
+                              size.chin + up * size.height};
+      add(place, normal, ring < 0 ? 0 : 1);
+    }
+  }
+  const float place[3] = {0.0f, size.depth / 2 + off, size.chin + size.height / 2};
+  const float normal[3] = {0.0f, 1.0f, 0.0f};
+  add(place, normal, 2);
+  return skin;
+}
+
+constexpr HeadSize kHis = {0.155f, 0.172f, 0.19f, 1.50f, 0.23f};
+constexpr HeadSize kHers = {0.150f, 0.186f, 0.174f, 1.43f, 0.20f};
+
+}  // namespace
+
+KCD2S_TEST(refit, a_helmet_takes_the_size_of_her_head) {
+  const SkinFile hers = head(kHers, 0.0f);
+  BodyField field;
+  KCD2S_CHECK(field.build(head(kHis, 0.0f), hers.joints, hers));
+  std::array<float, 3> place{};
+  KCD2S_CHECK(!field.has_heads() && !field.on_her_head({0.0f, 0.0f, 1.6f}, place));
+  KCD2S_CHECK(field.add_heads(head(kHis, 0.0f), hers));
+  const SkinFile helmet = head(kHis, 0.02f);
+  const std::vector<float> fitted =
+      fit(helmet, carry(helmet.joints, hers.joints), field, Worn::Hood);
+  const SkinFile made_for_her = head(kHers, 0.02f);
+  KCD2S_CHECK_EQ(fitted.size(), made_for_her.positions.size());
+  for (std::size_t vertex = 0; vertex < fitted.size() / 3; ++vertex) {
+    const float up = (made_for_her.positions[vertex * 3 + 2] - kHers.chin) / kHers.height;
+    // Between the ears and the skull it goes over from one width to the other.
+    if (up >= 0.0f && (up < 0.55f || up > 0.9f)) {
+      KCD2S_CHECK(between(fitted, vertex, made_for_her.positions, vertex) < 0.004f);
+    }
+  }
+}
+
+KCD2S_TEST(refit, a_tight_coif_lies_over_her_ears) {
+  const SkinFile hers = head(kHers, 0.0f);
+  BodyField field;
+  KCD2S_CHECK(field.build(head(kHis, 0.0f), hers.joints, hers));
+  KCD2S_CHECK(field.add_heads(head(kHis, 0.0f), hers));
+  const SkinFile coif = head(kHis, 0.001f);
+  const SkinFile mail = head(kHis, 0.008f);
+  const std::vector<float> under = fit(coif, carry(coif.joints, hers.joints), field, Worn::Hood);
+  const std::vector<float> over = fit(mail, carry(mail.joints, hers.joints), field, Worn::Hood);
+  const std::vector<Hold> holds = holds_of(coif);
+  for (std::size_t vertex = 0; vertex < holds.size(); ++vertex) {
+    if (holds[vertex].head < 1.0f) {
+      continue;
+    }
+    float off = 0.0f;
+    float further = 0.0f;
+    std::array<float, 3> normal{};
+    KCD2S_CHECK(field.off_her_head(
+        {under[vertex * 3], under[vertex * 3 + 1], under[vertex * 3 + 2]}, off, normal));
+    KCD2S_CHECK(field.off_her_head({over[vertex * 3], over[vertex * 3 + 1], over[vertex * 3 + 2]},
+                                   further, normal));
+    KCD2S_CHECK(off > 0.004f && further > off);
+  }
+}
+
+KCD2S_TEST(refit, what_hangs_on_the_head_is_of_the_head) {
+  std::vector<Joint> joints(5);
+  const char* names[] = {"Neck", "Head", "visor", "HeadEnd", "Spine"};
+  const int parents[] = {-1, 0, 1, 1, 0};
+  for (std::size_t index = 0; index < joints.size(); ++index) {
+    joints[index].name = names[index];
+    joints[index].parent = parents[index];
+  }
+  const std::vector<bool> wanted = {false, true, true, true, false};
+  KCD2S_CHECK(joints_of_head(joints) == wanted);
+}

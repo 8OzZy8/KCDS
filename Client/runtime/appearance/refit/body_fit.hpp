@@ -20,8 +20,9 @@
 // of hers: what hangs on them goes as the body's surface beside it goes, and joins what her joints
 // hold without a step. A foot is too small and its toes too uneven for the surface: a shoe goes
 // with the size of the whole foot. A hood or a collar lying on the shoulders goes with them too,
-// not with the joints of the spine inside. Last, what came to lie inside her skin or barely off it
-// is brought out, layers in the order they had on him.
+// not with the joints of the spine inside. A helmet or a cap is nearly rigid, so what her head
+// holds goes with the size of the whole head, and the mail below it as a collar does. Last, what
+// came to lie inside her skin or barely off it is brought out, layers in the order they had on him.
 #pragma once
 
 #include <array>
@@ -44,14 +45,19 @@ Carried carry(const std::vector<Joint>& piece_joints, const std::vector<Joint>& 
 // Fingers lie so close that the skin or cloth nearest to a point is often the next one's, so each
 // vertex knows its own: 1 to 5 on the left hand, 6 to 10 on the right. `hand`: the share of its
 // weights on the joints of a hand. `foot`: the same for a foot, the left one (0) or the right (1).
+// `head`: the same for the head and what hangs on it, as a visor does.
 constexpr int kNoFinger = 0;
 struct Hold {
   int finger = kNoFinger;
   float hand = 0.0f;
   int side = 0;
   float foot = 0.0f;
+  float head = 0.0f;
 };
 std::vector<Hold> holds_of(const SkinFile& skin);
+
+// Whether each joint is the head or hangs on it.
+std::vector<bool> joints_of_head(const std::vector<Joint>& joints);
 
 struct FieldSettings {
   // The tube around a male body normal in which her body is looked for, and how far along it.
@@ -92,6 +98,9 @@ class BodyField {
   bool build(const SkinFile& male_body, const std::vector<Joint>& her_joints,
              const SkinFile& her_body, const FieldSettings& settings = {});
 
+  // Their heads, skins of their own (in the same space as the bodies). False when one is no head.
+  bool add_heads(const SkinFile& his_head, const SkinFile& her_head);
+
   // The move at a point of her space (zero far from the body), for cloth of the given finger.
   std::array<float, 3> move_at(const std::array<float, 3>& point, int finger = kNoFinger) const;
 
@@ -109,6 +118,21 @@ class BodyField {
   // Where a point beside his foot lies beside hers: his foot stretched to the size of hers, so that
   // a shoe keeps its shape and the room before the toes. False when a body has no such foot.
   bool on_her_foot(const std::array<float, 3>& point, int side, std::array<float, 3>& place) const;
+
+  // Where a point at his head lies at hers: his head stretched to the size of hers, the skull and
+  // the face with the ears each for itself, as her skull is narrower than his and her ears are not.
+  // False without heads.
+  bool on_her_head(const std::array<float, 3>& point, std::array<float, 3>& place) const;
+
+  // As off_him() and off_her(), for the skin of the heads.
+  bool off_his_head(const std::array<float, 3>& point, float& off,
+                    std::array<float, 3>& normal) const;
+  bool off_her_head(const std::array<float, 3>& point, float& off,
+                    std::array<float, 3>& normal) const;
+
+  bool has_heads() const {
+    return his_head_box_.found && her_head_box_.found;
+  }
 
   const FieldSettings& settings() const {
     return settings_;
@@ -151,6 +175,20 @@ class BodyField {
   };
   static Foot foot_of(const Skin& body, const std::vector<Joint>& joints, int side);
 
+  // How far a head reaches sideways and to its front and back, and its height.
+  struct Head {
+    struct Outline {
+      std::array<float, 2> low;
+      std::array<float, 2> high;
+    };
+    float bottom = 0.0f;
+    float top = 0.0f;
+    Outline face;
+    Outline skull;
+    bool found = false;
+  };
+  static Head head_of(const Skin& head);
+
   Cell cell_of(const std::array<float, 3>& point) const;
 
   FieldSettings settings_;
@@ -162,14 +200,19 @@ class BodyField {
   Skin hers_;
   std::array<Foot, 2> his_feet_;
   std::array<Foot, 2> her_feet_;
+  Skin his_head_;
+  Skin her_head_;
+  Head his_head_box_;
+  Head her_head_box_;
   // The way each of his vertices goes with her joints, and the same thinned out.
   std::vector<std::array<float, 3>> carried_;
   std::vector<std::array<float, 3>> patch_points_;
   std::vector<std::array<float, 3>> patch_moves_;
 };
 
-// How a piece is worn: a hood or a collar goes with the surface it lies on and stays over other
-// clothes, a shoe with the size of the foot in it. Hose go with the leg to its end.
+// How a piece is worn: a hood, a collar or a helmet goes with the surface it lies on, stays over
+// other clothes and takes the size of the head in it, a shoe with the size of the foot in it. Hose
+// go with the leg to its end.
 enum class Worn { Clothes, Hood, Shoe };
 
 // The piece's positions on her body at rest: `piece` read from its .skin, `carried` from carry()

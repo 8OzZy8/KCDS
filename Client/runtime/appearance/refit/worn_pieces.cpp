@@ -74,13 +74,14 @@ constexpr std::size_t kBlendJointSet = 200;
 // std::_Ref_count of either element: its vtable, uses, weak uses, the element.
 constexpr std::size_t kCountSize = 24;
 
-// The parts refitted: torso, arms, hands, legs, feet, neck (hoods and collars), waist, belt
-// (equipment_part.xml).
+// The parts refitted: head (helmets, coifs and caps), torso, arms, hands, legs, feet, neck (hoods
+// and collars), waist, belt (equipment_part.xml).
+constexpr std::uint32_t kHead = 1;
 constexpr std::uint32_t kTorso = 2;
 constexpr std::uint32_t kFeet = 6;
 constexpr std::uint32_t kNeck = 10;
 constexpr std::uint32_t kWaist = 11;
-constexpr std::uint32_t kBodyParts[] = {kTorso, 3, 4, 5, kFeet, kNeck, kWaist, 12};
+constexpr std::uint32_t kBodyParts[] = {kHead, kTorso, 3, 4, 5, kFeet, kNeck, kWaist, 12};
 
 // The shape that keeps cloth off a thigh reaches 2 cm less far beyond her hose than beyond his, so
 // the skirts made for him are drawn that much wider on her.
@@ -89,10 +90,13 @@ constexpr float kSkirtRoom = 0.02f;
 constexpr char kCharacters[] = "Objects/characters/";
 constexpr char kMaleBody[] = "Objects/characters/humans/male/body/male_body.skin";
 constexpr char kFemaleBody[] = "Objects/characters/humans/female/body/female_body_naked.skin";
+// The heads of one gender have nearly the same skull, so one stands for all.
+constexpr char kMaleHead[] = "Objects/characters/humans/male/head/m_head_008.skin";
+constexpr char kFemaleHead[] = "Objects/characters/humans/female/head/f_head_000/f_head_000.skin";
 constexpr char kMaleSkeleton[] = "Objects/characters/humans/male/skeleton/male.chr";
 constexpr char kFemaleSkeleton[] = "Objects/characters/humans/female/skeleton/female.chr";
 // A new fitting gives the cached files a new name.
-constexpr char kFitVersion[] = "13";
+constexpr char kFitVersion[] = "15";
 
 // ICryPak by byte offset in its vtable: FOpen, FReadRaw, FGetSize, FClose, OpenPacks.
 constexpr std::size_t kPakOpen = 288;
@@ -123,6 +127,8 @@ struct Direction {
   std::uint8_t made_for;
   const char* made_for_body;
   const char* wearer_body;
+  const char* made_for_head;
+  const char* wearer_head;
   const char* wearer_skeleton;
   const char* prefix;
   const char* wearer_name;
@@ -134,10 +140,10 @@ struct Direction {
 };
 
 Direction for_women{
-    kMale, kMaleBody, kFemaleBody, kFemaleSkeleton, "kcds_female_", "a woman's body", nullptr,
-    {},    false,     {}};
-Direction for_men{kFemale,        kFemaleBody, kMaleBody, kMaleSkeleton, "kcds_male_",
-                  "a man's body", nullptr,     {},        false,         {}};
+    kMale,          kMaleBody,        kFemaleBody, kMaleHead, kFemaleHead, kFemaleSkeleton,
+    "kcds_female_", "a woman's body", nullptr,     {},        false,       {}};
+Direction for_men{kFemale,      kFemaleBody,    kMaleBody, kFemaleHead, kMaleHead, kMaleSkeleton,
+                  "kcds_male_", "a man's body", nullptr,   {},          false,     {}};
 // The copies themselves, which are put on as they are.
 std::unordered_set<const void*> copies;
 
@@ -207,6 +213,17 @@ const BodyField* field(Direction& direction) {
   if (!built->build(from, skeleton.joints, to)) {
     log_line("REFIT the bodies' difference could not be measured");
     return nullptr;
+  }
+  std::vector<std::uint8_t> from_head_bytes;
+  std::vector<std::uint8_t> to_head_bytes;
+  SkinFile from_head;
+  SkinFile to_head;
+  if (!read_game_file(direction.made_for_head, from_head_bytes) ||
+      !read_game_file(direction.wearer_head, to_head_bytes) ||
+      !read_skin(from_head_bytes, from_head) || !read_skin(to_head_bytes, to_head) ||
+      !built->add_heads(from_head, to_head)) {
+    log_line("REFIT the game's heads could not be measured: helmets go on %s as made",
+             direction.wearer_name);
   }
   direction.wearer_joints = skeleton.joints;
   direction.body_field = std::move(built);
@@ -379,6 +396,12 @@ bool fit_element(Direction& direction, const std::string& file_path, const std::
   if (model.empty() || !body_part(part) || !pak || binding_root.empty() || refit_folder().empty()) {
     return false;
   }
+  if (part == kHead) {
+    const BodyField* body = field(direction);
+    if (!body || !body->has_heads()) {
+      return false;
+    }
+  }
   const std::string folder = kCharacters + file_path;
   const std::string simulation =
       cloth && element[kSimulationSet] ? text_of(element, kSimulation) : "";
@@ -394,7 +417,7 @@ bool fit_element(Direction& direction, const std::string& file_path, const std::
   if (!done) {
     SimulatedMesh simulated;
     FitOptions options;
-    if (part == kNeck) {
+    if (part == kNeck || part == kHead) {
       options.worn = Worn::Hood;
     } else if (part == kFeet) {
       options.worn = Worn::Shoe;

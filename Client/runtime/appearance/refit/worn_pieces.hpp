@@ -18,8 +18,8 @@
 // female skeleton's pack is. A copy of a woman's skirt for a man also hides the waist of the hose
 // under it, as his own tunics do: the groups of body and clothing vertices a component hides are a
 // std::set of shared_ptr at + 40, each group with its name at + 8. The copies are kept for the rest
-// of the game; the gender the piece was made for still wears the piece itself. Head pieces, and any
-// piece whose skin cannot be read or fitted, stay as they are.
+// of the game; the gender the piece was made for still wears the piece itself. Any piece whose skin
+// cannot be read or fitted stays as it is.
 //
 // Her body is one element on the torso, hands and feet with it, where his is one for each part. A
 // piece on the torso takes its place unless the element says so (KeepBodyLayer), as those of her

@@ -183,10 +183,20 @@ std::vector<std::uint8_t> fit_piece(const std::vector<std::uint8_t>& bytes,
     simulated.after = points_of(moved);
   }
   std::vector<Vec3> shifts(skin.joints.size(), Vec3{});
+  const std::vector<bool> on_head = joints_of_head(skin.joints);
   for (std::size_t index = 0; index < skin.joints.size(); ++index) {
     if (!carried.hers[index]) {
       const Matrix34& bind = skin.joints[index].bind;
-      shifts[index] = joint_shift({bind[3], bind[7], bind[11]}, simulated, field);
+      const Vec3 place = {bind[3], bind[7], bind[11]};
+      Vec3 at_her_head;
+      if (options.worn == Worn::Hood && on_head[index] && field.on_her_head(place, at_her_head)) {
+        // A visor turns about its joint, which goes with the helmet.
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+          shifts[index][axis] = at_her_head[axis] - place[axis];
+        }
+      } else {
+        shifts[index] = joint_shift(place, simulated, field);
+      }
     }
   }
   move_joints(fitted, shifts);
