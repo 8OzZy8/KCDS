@@ -991,10 +991,11 @@ SkinFile trunk(float radius, float off) {
   SkinFile skin;
   const char* names[] = {"Hips", "Spine3", "LeftArm", "LeftHand", "LeftLeg", "LeftFoot"};
   const float heights[] = {1.0f, 1.3f, 1.45f, 0.9f, 0.8f, 0.7f};
+  const int parents[] = {-1, 0, 1, 2, 0, 4};
   for (int joint = 0; joint < 6; ++joint) {
     Joint one;
     one.name = names[joint];
-    one.parent = joint - 1;
+    one.parent = parents[joint];
     one.bind = kIdentity;
     one.bind[3] = joint == 2 || joint == 3 ? -0.4f : 0.0f;
     one.bind[11] = heights[joint];
@@ -1046,6 +1047,26 @@ KCD2S_TEST(refit, a_coat_stands_off_a_slimmer_trunk_by_its_size) {
   KCD2S_CHECK(std::fabs(coat[sleeve] + 0.4f - 0.03f - 0.03f) < 0.002f);
 }
 
+KCD2S_TEST(refit, a_sleeve_is_known_by_what_its_joints_hang_on) {
+  SkinFile skin = trunk(0.16f, 0.0f);
+  const auto add = [&](const char* name, int parent) {
+    Joint one = skin.joints[0];
+    one.name = name;
+    one.parent = parent;
+    skin.joints.push_back(one);
+    skin.positions.insert(skin.positions.end(), {0.0f, 0.0f, 1.0f});
+    skin.influences.push_back(
+        {{std::uint16_t(skin.joints.size() - 1), 0, 0, 0}, {1.0f, 0.0f, 0.0f, 0.0f}});
+  };
+  add("LeftElbow", 2);
+  add("laces", int(skin.joints.size() - 1));
+  add("LeftWeaponSheath", 0);
+  const std::vector<Hold> holds = holds_of(skin);
+  const std::size_t first = holds.size() - 3;
+  KCD2S_CHECK(holds[first].arm == 1.0f && holds[first + 1].arm == 1.0f);
+  KCD2S_CHECK(holds[first + 2].arm == 0.0f && holds[first + 2].sheath == 1.0f);
+}
+
 KCD2S_TEST(refit, a_loose_coat_is_drawn_in_at_the_hips_and_stays_wide_at_the_hem) {
   const SkinFile his = trunk(0.16f, 0.0f);
   FieldSettings settings;
@@ -1076,10 +1097,11 @@ SkinFile legs(float radius, float off) {
                          "LeftFoot", "RightUpLeg", "RightLeg", "RightFoot"};
   const float heights[] = {1.0f, 1.3f, 1.45f, 0.95f, 0.5f, 0.1f, 0.95f, 0.5f, 0.1f};
   const float sides[] = {0.0f, 0.0f, 0.0f, -0.13f, -0.13f, -0.13f, 0.13f, 0.13f, 0.13f};
+  const int parents[] = {-1, 0, 1, 0, 3, 4, 0, 6, 7};
   for (int joint = 0; joint < 9; ++joint) {
     Joint one;
     one.name = names[joint];
-    one.parent = joint - 1;
+    one.parent = parents[joint];
     one.bind = kIdentity;
     one.bind[3] = sides[joint];
     one.bind[11] = heights[joint];

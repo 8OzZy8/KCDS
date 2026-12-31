@@ -227,10 +227,10 @@ Matrix34 blended(const Influence& influence, const std::vector<Matrix34>& carrie
 
 constexpr const char* kHands[] = {"LeftHand", "RightHand"};
 constexpr const char* kShoulders[] = {"LeftArm", "RightArm"};
-constexpr const char* kArms[] = {"LeftArm", "LeftForeArm", "RightArm", "RightForeArm"};
 constexpr const char* kHips[] = {"LeftUpLeg", "RightUpLeg"};
-constexpr const char* kLegs[] = {"LeftUpLeg", "LeftLeg", "RightUpLeg", "RightLeg"};
 constexpr const char* kKnee = "LeftLeg";
+// A scabbard hangs on this joint, and the sword in it too, so it does not go with the clothes.
+constexpr const char* kSheath = "WeaponSheath";
 constexpr const char* kFeet[] = {"LeftFoot", "RightFoot"};
 constexpr const char* kToes[] = {"LeftToeBase", "RightToeBase"};
 constexpr const char* kHead = "Head";
@@ -268,15 +268,27 @@ bool together(int one, int other) {
 
 }  // namespace
 
-std::vector<bool> joints_of_head(const std::vector<Joint>& joints) {
+namespace {
+
+// Whether each joint is one of those named or hangs on one.
+template <std::size_t Count>
+std::vector<bool> joints_on(const std::vector<Joint>& joints, const char* const (&names)[Count]) {
   std::vector<bool> all(joints.size(), false);
   // Parents come before their children in the file.
   for (std::size_t index = 0; index < joints.size(); ++index) {
     const int parent = joints[index].parent;
-    all[index] = joints[index].name == kHead ||
-                 (parent >= 0 && std::size_t(parent) < index && all[std::size_t(parent)]);
+    all[index] =
+        std::find(std::begin(names), std::end(names), joints[index].name) != std::end(names) ||
+        (parent >= 0 && std::size_t(parent) < index && all[std::size_t(parent)]);
   }
   return all;
+}
+
+}  // namespace
+
+std::vector<bool> joints_of_head(const std::vector<Joint>& joints) {
+  constexpr const char* kHeads[] = {kHead};
+  return joints_on(joints, kHeads);
 }
 
 std::vector<Hold> holds_of(const SkinFile& skin) {
@@ -285,15 +297,13 @@ std::vector<Hold> holds_of(const SkinFile& skin) {
     joints.push_back(hold_of(joint.name));
   }
   const std::vector<bool> on_head = joints_of_head(skin.joints);
+  const std::vector<bool> on_arm = joints_on(skin.joints, kShoulders);
+  const std::vector<bool> on_leg = joints_on(skin.joints, kHips);
   for (std::size_t index = 0; index < joints.size(); ++index) {
     joints[index].head = on_head[index] ? 1.0f : 0.0f;
-    const auto one_of = [&](const auto& names) {
-      return std::any_of(std::begin(names), std::end(names), [&](const char* name) {
-        return skin.joints[index].name.rfind(name, 0) == 0;
-      });
-    };
-    joints[index].arm = one_of(kArms) ? 1.0f : joints[index].hand;
-    joints[index].leg = one_of(kLegs) ? 1.0f : joints[index].foot;
+    joints[index].arm = on_arm[index] ? 1.0f : 0.0f;
+    joints[index].leg = on_leg[index] ? 1.0f : 0.0f;
+    joints[index].sheath = skin.joints[index].name.find(kSheath) != std::string::npos ? 1.0f : 0.0f;
   }
   std::vector<Hold> holds(skin.positions.size() / 3);
   for (std::size_t vertex = 0; vertex < std::min(holds.size(), skin.influences.size()); ++vertex) {
@@ -312,6 +322,7 @@ std::vector<Hold> holds_of(const SkinFile& skin) {
       holds[vertex].head += weight * joint.head;
       holds[vertex].arm += weight * joint.arm;
       holds[vertex].leg += weight * joint.leg;
+      holds[vertex].sheath += weight * joint.sheath;
       if (weight > heaviest) {
         heaviest = weight;
         holds[vertex].finger = joint.finger;
@@ -324,6 +335,7 @@ std::vector<Hold> holds_of(const SkinFile& skin) {
       holds[vertex].head /= total;
       holds[vertex].arm /= total;
       holds[vertex].leg /= total;
+      holds[vertex].sheath /= total;
     }
   }
   return holds;
@@ -494,7 +506,7 @@ bool BodyField::build(const SkinFile& male_body, const std::vector<Joint>& her_j
   if (place_of(his_joints_, "Hips", hips) && place_of(his_joints_, "Spine3", chest) &&
       place_of(his_joints_, kKnee, knee) && place_of(his_joints_, kFeet[0], ankle)) {
     const float under_arms = chest[2] - ankle[2];
-    reaches_[kTrunk] = {0.0f, (hips[2] + knee[2]) / 2 - ankle[2],
+    reaches_[kTrunk] = {(knee[2] - ankle[2]) / 2, (hips[2] + knee[2]) / 2 - ankle[2],
                         under_arms + (whole_of(kTrunk) - under_arms) * kUnderArms,
                         whole_of(kTrunk)};
   }
@@ -1103,11 +1115,13 @@ float BodyField::Reach::share(float along) const {
   return fading(along, begins, whole) * fading(along, ends, whole_to);
 }
 
-void BodyField::take_in(const Vec3& point, float arm, float leg, Vec3& place) const {
+void BodyField::take_in(const Vec3& point, const Hold& hold, bool each_leg, Vec3& place) const {
   const Vec3 before = place;
   const std::size_t side = point[0] < 0.0f ? 0 : 1;
-  const std::pair<std::size_t, float> parts[] = {
-      {kTrunk, 1.0f - arm - leg}, {kFirstArm + side, arm}, {kFirstLeg + side, leg}};
+  const float leg = each_leg ? hold.leg : 0.0f;
+  const std::pair<std::size_t, float> parts[] = {{kTrunk, 1.0f - hold.arm - leg - hold.sheath},
+                                                 {kFirstArm + side, hold.arm},
+                                                 {kFirstLeg + side, leg}};
   for (const auto& [part, held] : parts) {
     if (held <= 0.0f || his_outlines_[part].rings.empty() || her_outlines_[part].rings.empty()) {
       continue;
@@ -1358,8 +1372,8 @@ std::vector<float> fit(const SkinFile& piece, const Carried& carried, const Body
     }
     const Vec3 on_her = plus(points[vertex], way, 1.0f);
     places[vertex] = plus(on_her, field.move_at(on_her, holds[vertex].finger), 1.0f);
-    const float leg = worn == Worn::Hose || worn == Worn::Shoe ? holds[vertex].leg : 0.0f;
-    field.take_in(points[vertex], holds[vertex].arm, leg, places[vertex]);
+    field.take_in(points[vertex], holds[vertex], worn == Worn::Hose || worn == Worn::Shoe,
+                  places[vertex]);
     Vec3 on_neck;
     float share = 0.0f;
     const bool at_neck = field.on_her_neck(points[vertex], worn == Worn::Hood, on_neck, share);

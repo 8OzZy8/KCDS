@@ -52,6 +52,7 @@ Carried carry(const std::vector<Joint>& piece_joints, const std::vector<Joint>& 
 // weights on the joints of a hand. `foot`: the same for a foot, the left one (0) or the right (1).
 // `head`: the same for the head and what hangs on it, as a visor does. `arm`: the same for an arm
 // from the shoulder's joint on, its hand too. `leg`: the same for a leg from the hip's joint on.
+// `sheath`: the same for the joint of a scabbard.
 constexpr int kNoFinger = 0;
 struct Hold {
   int finger = kNoFinger;
@@ -61,6 +62,7 @@ struct Hold {
   float head = 0.0f;
   float arm = 0.0f;
   float leg = 0.0f;
+  float sheath = 0.0f;
 };
 std::vector<Hold> holds_of(const SkinFile& skin);
 
@@ -146,11 +148,11 @@ class BodyField {
 
   // Takes what lay at `point` round his trunk, an arm or a leg and lies at `place` round hers in,
   // until it stands off her as far as it did off him in the size of the two and in the cut she is
-  // to have (FieldSettings::loose). Never outwards. `arm` and `leg`: how much of it is a sleeve or
-  // a trouser leg. Round the trunk it acts from the chest down to the middle of the thighs, both
-  // legs being one there as they are for a skirt, and fades to the shoulders and the ankles; on an
-  // arm it acts from the shoulder to the wrist, on a leg from the thigh to the ankle.
-  void take_in(const std::array<float, 3>& point, float arm, float leg,
+  // to have (FieldSettings::loose). Never outwards. `hold`: what it is held by. `each_leg`: it goes
+  // round each leg for itself. Round the trunk it acts from the chest down to the middle of the
+  // thighs, both legs being one there as they are for a skirt, and fades to the shoulders and the
+  // calves; on an arm it acts from the shoulder to the wrist, on a leg from the thigh to the ankle.
+  void take_in(const std::array<float, 3>& point, const Hold& hold, bool each_leg,
                std::array<float, 3>& place) const;
 
   // How far off her a skirt comes to stand at a point of his space that stood `off` him.
