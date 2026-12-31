@@ -21,7 +21,9 @@
 // hold without a step. A foot is too small and its toes too uneven for the surface: a shoe goes
 // with the size of the whole foot. A hood or a collar lying on the shoulders goes with them too,
 // not with the joints of the spine inside. A helmet or a cap is nearly rigid, so what her head
-// holds goes with the size of the whole head, and the mail below it as a collar does. Last, what
+// holds goes with the size of the whole head, and the mail below it as a collar does. Her neck is
+// shorter and thinner than his and her joints there lie farther apart: what goes round it takes its
+// size, so that a collar leaves as much of it bare as on him. Last, what
 // came to lie inside her skin or barely off it is brought out, layers in the order they had on him.
 #pragma once
 
@@ -125,6 +127,12 @@ class BodyField {
   // False without heads.
   bool on_her_head(const std::array<float, 3>& point, std::array<float, 3>& place) const;
 
+  // Where a point at his neck lies at hers: about the neck's narrowest place, by the size of the
+  // two there; further down on the chest by no size. `share`: how much a point there goes with the
+  // neck, 1 round it down to 0 on the shoulders. False without heads or away from the neck.
+  bool on_her_neck(const std::array<float, 3>& point, std::array<float, 3>& place,
+                   float& share) const;
+
   // As off_him() and off_her(), for the skin of the heads.
   bool off_his_head(const std::array<float, 3>& point, float& off,
                     std::array<float, 3>& normal) const;
@@ -195,6 +203,14 @@ class BodyField {
   };
   static Head head_of(const Skin& head);
 
+  // The narrowest place of a neck: its middle, and how far off that its skin is.
+  struct Neck {
+    std::array<float, 3> middle{};
+    float radius = 0.0f;
+    bool found = false;
+  };
+  static Neck neck_of(const Skin& body, const Skin& head, const std::vector<Joint>& joints);
+
   Cell cell_of(const std::array<float, 3>& point) const;
 
   FieldSettings settings_;
@@ -210,6 +226,10 @@ class BodyField {
   Skin her_head_;
   Head his_head_box_;
   Head her_head_box_;
+  std::vector<Joint> his_joints_;
+  std::vector<Joint> her_joints_;
+  Neck his_neck_;
+  Neck her_neck_;
   // The way each of his vertices goes with her joints, and the same thinned out.
   std::vector<std::array<float, 3>> carried_;
   std::vector<std::array<float, 3>> patch_points_;

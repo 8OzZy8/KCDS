@@ -891,6 +891,85 @@ KCD2S_TEST(refit, the_joints_of_a_raised_hoods_cloth_go_with_its_simulated_verti
   KCD2S_CHECK(std::fabs(hood.joints[1].bind[11] - 1.5f) < 1e-5f);
 }
 
+namespace {
+
+struct NeckSize {
+  float narrowest = 0.0f;
+  float radius = 0.0f;
+  float depth = 0.0f;
+};
+
+// Rings of a neck `off` metres off its skin, which widens to the shoulders below its narrowest
+// place and to the head above it.
+SkinFile neck(const NeckSize& size, float off, float lowest = -0.16f, float highest = 0.08f) {
+  SkinFile skin;
+  const char* names[] = {"Spine4", "Neck", "Head"};
+  const float heights[] = {-0.2f, -0.05f, 0.05f};
+  for (int joint = 0; joint < 3; ++joint) {
+    Joint one;
+    one.name = names[joint];
+    one.parent = joint - 1;
+    one.bind = kIdentity;
+    one.bind[7] = size.depth;
+    one.bind[11] = size.narrowest + heights[joint];
+    skin.joints.push_back(one);
+  }
+  constexpr int kAround = 48;
+  for (float up = lowest; up <= highest + 0.0001f; up += 0.005f) {
+    const float widening = up < 0.0f ? 0.6f : 0.3f;
+    const float radius = size.radius + widening * std::fabs(up) + off;
+    for (int step = 0; step < kAround; ++step) {
+      const float angle = 2.0f * 3.14159265f * float(step) / float(kAround);
+      const float x = std::cos(angle);
+      const float y = std::sin(angle);
+      skin.positions.insert(skin.positions.end(),
+                            {x * radius, size.depth + y * radius, size.narrowest + up});
+      skin.normals.insert(skin.normals.end(), {x, y, 0.0f});
+      Influence influence;
+      influence.joints = {std::uint16_t(up < -0.08f ? 0 : 1), 0, 0, 0};
+      influence.weights = {1.0f, 0.0f, 0.0f, 0.0f};
+      skin.influences.push_back(influence);
+    }
+  }
+  return skin;
+}
+
+}  // namespace
+
+KCD2S_TEST(refit, a_collar_takes_the_size_of_her_neck) {
+  const NeckSize his = {1.50f, 0.062f, 0.02f};
+  const NeckSize her = {1.41f, 0.050f, -0.01f};
+  const SkinFile hers = neck(her, 0.0f);
+  BodyField field;
+  KCD2S_CHECK(field.build(neck(his, 0.0f), hers.joints, hers));
+  std::array<float, 3> place{};
+  float share = 0.0f;
+  // Without the skins of the heads there is no neck.
+  KCD2S_CHECK(!field.on_her_neck({0.07f, 0.02f, 1.5f}, place, share));
+  field.add_heads(neck(his, 0.0f), hers);
+
+  // At the narrowest place a point goes to hers, as far off as the necks differ.
+  KCD2S_CHECK(field.on_her_neck({0.062f, 0.02f, 1.5f}, place, share));
+  KCD2S_CHECK(share > 0.99f);
+  KCD2S_CHECK(std::fabs(place[0] - 0.05f) < 0.003f && std::fabs(place[1] + 0.01f) < 0.003f);
+  KCD2S_CHECK(std::fabs(place[2] - 1.41f) < 0.006f);
+  // The shoulders and the belly do not go with the neck.
+  KCD2S_CHECK(!field.on_her_neck({0.2f, 0.02f, 1.5f}, place, share));
+  KCD2S_CHECK(!field.on_her_neck({0.0f, 0.1f, 1.1f}, place, share));
+
+  // The collar reaches as far up her neck as it did up his, in the size of the neck, and no
+  // vertex of it lies above one that was above it.
+  const SkinFile collar = neck(his, 0.01f, -0.10f, 0.04f);
+  const std::vector<float> fitted =
+      fit(collar, carry(collar.joints, hers.joints), field, Worn::Clothes);
+  const std::size_t count = collar.positions.size() / 3;
+  const float top = fitted[(count - 1) * 3 + 2];
+  KCD2S_CHECK(std::fabs(top - (1.41f + 0.04f * 0.8f)) < 0.008f);
+  for (std::size_t vertex = 48; vertex < count; ++vertex) {
+    KCD2S_CHECK(fitted[vertex * 3 + 2] > fitted[(vertex - 48) * 3 + 2]);
+  }
+}
+
 KCD2S_TEST(refit, a_turned_joint_keeps_its_inverse) {
   std::vector<std::uint8_t> bytes = small_skin();
   const std::size_t record = 16 + 3 * 16 + 32 + 584;

@@ -109,6 +109,20 @@ constexpr float kFaceEnds = 0.6f;
 constexpr float kSkullBegins = 0.7f;
 // From here on a piece goes with the skull alone.
 constexpr float kAllSkull = 0.9f;
+// Round a neck the skin is looked for in this many directions, up to so far off its middle and so
+// far up and down (metres).
+constexpr std::size_t kNeckSides = 12;
+constexpr float kWidestNeck = 0.16f;
+constexpr float kNeckSlice = 0.0075f;
+constexpr float kNeckStep = 0.0025f;
+// Below the narrowest place of a neck: how far its size counts whole, from where on it does not
+// count at all, and from where on a piece does not go with the neck any more (metres).
+constexpr float kNeckWhole = 0.06f;
+constexpr float kNeckEnds = 0.12f;
+constexpr float kNeckLeft = 0.18f;
+// The same to the sides, in radii of the neck.
+constexpr float kRoundNeck = 1.4f;
+constexpr float kOffNeck = 2.3f;
 
 template <class Cell>
 Cell skin_cell(const Vec3& point) {
@@ -304,6 +318,8 @@ bool BodyField::build(const SkinFile& male_body, const std::vector<Joint>& her_j
   std::vector<Vec3> normals(count);
   points_.resize(count);
   carried_.resize(count);
+  his_joints_ = male_body.joints;
+  her_joints_ = her_joints;
   his_.take(male_body);
   hers_.take(her_body);
   for (const int side : {0, 1}) {
@@ -697,7 +713,94 @@ bool BodyField::add_heads(const SkinFile& his_head, const SkinFile& her_head) {
   her_head_box_ = head_of(her_head_);
   his_head_box_.eyes = eye_height(his_head.joints);
   her_head_box_.eyes = eye_height(her_head.joints);
+  his_neck_ = neck_of(his_, his_head_, his_joints_);
+  her_neck_ = neck_of(hers_, her_head_, her_joints_);
   return has_heads();
+}
+
+BodyField::Neck BodyField::neck_of(const Skin& body, const Skin& head,
+                                   const std::vector<Joint>& joints) {
+  const auto joint_named = [&](const char* name) {
+    return std::find_if(joints.begin(), joints.end(),
+                        [name](const Joint& joint) { return joint.name == name; });
+  };
+  const auto lower = joint_named("Neck");
+  const auto upper = joint_named(kHead);
+  Neck neck;
+  if (lower == joints.end() || upper == joints.end()) {
+    return neck;
+  }
+  std::vector<Vec3> skin;
+  for (const Skin* part : {&body, &head}) {
+    for (const Vec3& point : part->points) {
+      if (point[2] > lower->bind[11] - kNeckSlice && point[2] < upper->bind[11] + kNeckSlice) {
+        skin.push_back(point);
+      }
+    }
+  }
+  constexpr float kTurn = 6.2831853f;
+  for (float height = lower->bind[11]; height < upper->bind[11]; height += kNeckStep) {
+    Vec3 middle = {upper->bind[3], (lower->bind[7] + upper->bind[7]) / 2, height};
+    float radius = 0.0f;
+    bool whole = false;
+    // The middle is that of the skin round it, which is looked for from the middle.
+    constexpr int kRounds = 6;
+    for (int round = 0; round < kRounds; ++round) {
+      std::array<float, kNeckSides> off{};
+      for (const Vec3& point : skin) {
+        const float x = point[0] - middle[0];
+        const float y = point[1] - middle[1];
+        const float distance = std::hypot(x, y);
+        if (std::fabs(point[2] - height) < kNeckSlice && distance < kWidestNeck) {
+          const float turn = std::atan2(x, y) / kTurn + 1.0f;
+          const auto side = std::size_t(turn * float(kNeckSides) + 0.5f) % kNeckSides;
+          off[side] = std::max(off[side], distance);
+        }
+      }
+      std::array<float, kNeckSides> sorted = off;
+      std::sort(sorted.begin(), sorted.end());
+      whole = sorted.front() > 0.0f;
+      if (!whole) {
+        break;
+      }
+      // The chin and the shoulders do not pull the middle to them.
+      const float most = sorted[kNeckSides / 2] * 1.25f;
+      radius = 0.0f;
+      for (std::size_t side = 0; side < kNeckSides; ++side) {
+        const float turn = kTurn * float(side) / float(kNeckSides);
+        const float pull = 2.0f * std::min(off[side], most) / float(kNeckSides);
+        radius += off[side] / float(kNeckSides);
+        middle[0] += std::sin(turn) * pull;
+        middle[1] += std::cos(turn) * pull;
+      }
+    }
+    if (whole && (!neck.found || radius < neck.radius)) {
+      neck = {middle, radius, true};
+    }
+  }
+  return neck;
+}
+
+bool BodyField::on_her_neck(const Vec3& point, Vec3& place, float& share) const {
+  if (!his_neck_.found || !her_neck_.found) {
+    return false;
+  }
+  const auto even = [](float value) {
+    const float part = std::clamp(value, 0.0f, 1.0f);
+    return part * part * (3.0f - 2.0f * part);
+  };
+  const Vec3 from = minus(point, his_neck_.middle);
+  const float below = -from[2];
+  const float aside = std::hypot(from[0], from[1]) / his_neck_.radius;
+  share = even((kNeckLeft - below) / (kNeckLeft - kNeckWhole)) *
+          even((kOffNeck - aside) / (kOffNeck - kRoundNeck));
+  if (share <= 0.0f) {
+    return false;
+  }
+  const float size = her_neck_.radius / his_neck_.radius;
+  const float by = size + (1.0f - size) * even((below - kNeckWhole) / (kNeckEnds - kNeckWhole));
+  place = plus(her_neck_.middle, from, by);
+  return true;
 }
 
 bool BodyField::on_her_head(const Vec3& point, Vec3& place) const {
@@ -895,7 +998,17 @@ std::vector<float> fit(const SkinFile& piece, const Carried& carried, const Body
     }
     const Vec3 on_her = plus(points[vertex], way, 1.0f);
     places[vertex] = plus(on_her, field.move_at(on_her, holds[vertex].finger), 1.0f);
+    Vec3 on_neck;
+    float share = 0.0f;
+    const bool at_neck = field.on_her_neck(points[vertex], on_neck, share);
+    if (at_neck) {
+      places[vertex] = plus(places[vertex], minus(on_neck, places[vertex]), share);
+    }
     bring_out(points[vertex], holds[vertex], field, worn == Worn::Hood, places[vertex]);
+    if (at_neck) {
+      // From the chin down the neck is of the head's skin.
+      bring_off_head(points[vertex], field, places[vertex]);
+    }
     Vec3 on_foot;
     if (worn == Worn::Shoe && holds[vertex].foot > 0.0f &&
         field.on_her_foot(points[vertex], holds[vertex].side, on_foot)) {
