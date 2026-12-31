@@ -91,12 +91,12 @@ constexpr char kCharacters[] = "Objects/characters/";
 constexpr char kMaleBody[] = "Objects/characters/humans/male/body/male_body.skin";
 constexpr char kFemaleBody[] = "Objects/characters/humans/female/body/female_body_naked.skin";
 // The heads of one gender have nearly the same skull, so one stands for all.
-constexpr char kMaleHead[] = "Objects/characters/humans/male/head/m_head_008.skin";
+constexpr char kMaleHead[] = "Objects/characters/humans/male/head/m_head_008/m_head_008.skin";
 constexpr char kFemaleHead[] = "Objects/characters/humans/female/head/f_head_000/f_head_000.skin";
 constexpr char kMaleSkeleton[] = "Objects/characters/humans/male/skeleton/male.chr";
 constexpr char kFemaleSkeleton[] = "Objects/characters/humans/female/skeleton/female.chr";
 // A new fitting gives the cached files a new name.
-constexpr char kFitVersion[] = "15";
+constexpr char kFitVersion[] = "16";
 
 // ICryPak by byte offset in its vtable: FOpen, FReadRaw, FGetSize, FClose, OpenPacks.
 constexpr std::size_t kPakOpen = 288;
