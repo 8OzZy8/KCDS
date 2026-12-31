@@ -718,6 +718,33 @@ KCD2S_TEST(refit, a_helmet_takes_the_size_of_her_head) {
   }
 }
 
+KCD2S_TEST(refit, she_looks_out_of_the_holes_made_for_his_eyes) {
+  const auto with_eyes = [](const HeadSize& size, float height) {
+    SkinFile skin = head(size, 0.0f);
+    for (const char* name : {"m008_eye_left_ext", "m008_eye_right_ext"}) {
+      Joint eye;
+      eye.name = name;
+      eye.parent = 1;
+      eye.bind = kIdentity;
+      eye.bind[11] = height;
+      skin.joints.push_back(eye);
+    }
+    return skin;
+  };
+  const SkinFile hers = with_eyes(kHers, 1.55f);
+  BodyField field;
+  KCD2S_CHECK(field.build(head(kHis, 0.0f), hers.joints, hers));
+  KCD2S_CHECK(field.add_heads(with_eyes(kHis, 1.62f), hers));
+  const auto height = [&](float his) {
+    std::array<float, 3> place{};
+    KCD2S_CHECK(field.on_her_head({0.0f, 0.1f, his}, place));
+    return place[2];
+  };
+  KCD2S_CHECK(std::abs(height(1.62f) - 1.55f) < 0.0001f);
+  KCD2S_CHECK(std::abs(height(kHis.chin) - kHers.chin) < 0.0001f);
+  KCD2S_CHECK(std::abs(height(kHis.chin + kHis.height) - kHers.chin - kHers.height) < 0.0001f);
+}
+
 KCD2S_TEST(refit, a_tight_coif_lies_over_her_ears) {
   const SkinFile hers = head(kHers, 0.0f);
   BodyField field;

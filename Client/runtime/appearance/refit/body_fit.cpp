@@ -629,6 +629,27 @@ bool BodyField::on_her_foot(const Vec3& point, int side, Vec3& place) const {
   return true;
 }
 
+namespace {
+
+// The height of a head's eyes: of the joints in the middle of its eyeballs, which are named after
+// the head ("f000_eye_left_ext"). Zero when it has none.
+float eye_height(const std::vector<Joint>& joints) {
+  constexpr const char* kEyes[] = {"eye_left_ext", "eye_right_ext"};
+  float height = 0.0f;
+  int found = 0;
+  for (const Joint& joint : joints) {
+    for (const char* eye : kEyes) {
+      if (joint.name.find(eye) != std::string::npos) {
+        height += joint.bind[11];
+        ++found;
+      }
+    }
+  }
+  return found > 0 ? height / float(found) : 0.0f;
+}
+
+}  // namespace
+
 BodyField::Head BodyField::head_of(const Skin& head) {
   Head box;
   constexpr float kFar = std::numeric_limits<float>::max();
@@ -674,6 +695,8 @@ bool BodyField::add_heads(const SkinFile& his_head, const SkinFile& her_head) {
   her_head_.take(her_head);
   his_head_box_ = head_of(his_head_);
   her_head_box_ = head_of(her_head_);
+  his_head_box_.eyes = eye_height(his_head.joints);
+  her_head_box_.eyes = eye_height(her_head.joints);
   return has_heads();
 }
 
@@ -694,7 +717,14 @@ bool BodyField::on_her_head(const Vec3& point, Vec3& place) const {
     place[axis] = stretched(his.face, hers.face, axis) * (1.0f - skull) +
                   stretched(his.skull, hers.skull, axis) * skull;
   }
-  place[2] = hers.bottom + up * (hers.top - hers.bottom);
+  if (!his.has_eyes() || !hers.has_eyes()) {
+    place[2] = hers.bottom + up * (hers.top - hers.bottom);
+  } else if (point[2] > his.eyes) {
+    place[2] = hers.eyes + (point[2] - his.eyes) * (hers.top - hers.eyes) / (his.top - his.eyes);
+  } else {
+    place[2] =
+        hers.eyes + (point[2] - his.eyes) * (hers.eyes - hers.bottom) / (his.eyes - his.bottom);
+  }
   return true;
 }
 

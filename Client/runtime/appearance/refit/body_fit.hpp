@@ -121,6 +121,7 @@ class BodyField {
 
   // Where a point at his head lies at hers: his head stretched to the size of hers, the skull and
   // the face with the ears each for itself, as her skull is narrower than his and her ears are not.
+  // His eyes come to the height of hers, so that she looks out of the holes of a helmet.
   // False without heads.
   bool on_her_head(const std::array<float, 3>& point, std::array<float, 3>& place) const;
 
@@ -175,7 +176,7 @@ class BodyField {
   };
   static Foot foot_of(const Skin& body, const std::vector<Joint>& joints, int side);
 
-  // How far a head reaches sideways and to its front and back, and its height.
+  // How far a head reaches sideways and to its front and back, its height and that of its eyes.
   struct Head {
     struct Outline {
       std::array<float, 2> low;
@@ -183,9 +184,14 @@ class BodyField {
     };
     float bottom = 0.0f;
     float top = 0.0f;
+    float eyes = 0.0f;
     Outline face;
     Outline skull;
     bool found = false;
+
+    bool has_eyes() const {
+      return eyes > bottom && eyes < top;
+    }
   };
   static Head head_of(const Skin& head);
 
