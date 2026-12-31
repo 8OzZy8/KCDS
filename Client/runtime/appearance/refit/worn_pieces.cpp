@@ -75,13 +75,14 @@ constexpr std::size_t kBlendJointSet = 200;
 constexpr std::size_t kCountSize = 24;
 
 // The parts refitted: head (helmets, coifs and caps), torso, arms, hands, legs, feet, neck (hoods
-// and collars), waist, belt (equipment_part.xml).
+// and collars), waist, belt, face (spectacles and wreaths) (equipment_part.xml).
 constexpr std::uint32_t kHead = 1;
 constexpr std::uint32_t kTorso = 2;
 constexpr std::uint32_t kFeet = 6;
 constexpr std::uint32_t kNeck = 10;
 constexpr std::uint32_t kWaist = 11;
-constexpr std::uint32_t kBodyParts[] = {kHead, kTorso, 3, 4, 5, kFeet, kNeck, kWaist, 12};
+constexpr std::uint32_t kFace = 22;
+constexpr std::uint32_t kBodyParts[] = {kHead, kTorso, 3, 4, 5, kFeet, kNeck, kWaist, 12, kFace};
 
 // The shape that keeps cloth off a thigh reaches 2 cm less far beyond her hose than beyond his, so
 // the skirts made for him are drawn that much wider on her.
@@ -96,7 +97,7 @@ constexpr char kFemaleHead[] = "Objects/characters/humans/female/head/f_head_000
 constexpr char kMaleSkeleton[] = "Objects/characters/humans/male/skeleton/male.chr";
 constexpr char kFemaleSkeleton[] = "Objects/characters/humans/female/skeleton/female.chr";
 // A new fitting gives the cached files a new name.
-constexpr char kFitVersion[] = "16";
+constexpr char kFitVersion[] = "17";
 
 // ICryPak by byte offset in its vtable: FOpen, FReadRaw, FGetSize, FClose, OpenPacks.
 constexpr std::size_t kPakOpen = 288;
@@ -386,6 +387,11 @@ bool keeps_her_body(const Direction& direction, std::uint32_t part) {
   return natives.name_hiding_groups && direction.made_for == kMale && part == kTorso;
 }
 
+// Whether a part is worn on the head alone. Without the game's heads it stays as it was made.
+bool on_head(std::uint32_t part) {
+  return part == kHead || part == kFace;
+}
+
 // The fitted files of an element provided, as mounted packs, written first when they are not kept
 // from an earlier start. False when it stays as it is: another kind, another part, or a file of it
 // that could not be fitted.
@@ -396,7 +402,7 @@ bool fit_element(Direction& direction, const std::string& file_path, const std::
   if (model.empty() || !body_part(part) || !pak || binding_root.empty() || refit_folder().empty()) {
     return false;
   }
-  if (part == kHead) {
+  if (on_head(part)) {
     const BodyField* body = field(direction);
     if (!body || !body->has_heads()) {
       return false;
@@ -417,7 +423,7 @@ bool fit_element(Direction& direction, const std::string& file_path, const std::
   if (!done) {
     SimulatedMesh simulated;
     FitOptions options;
-    if (part == kNeck || part == kHead) {
+    if (part == kNeck || on_head(part)) {
       options.worn = Worn::Hood;
     } else if (part == kFeet) {
       options.worn = Worn::Shoe;
