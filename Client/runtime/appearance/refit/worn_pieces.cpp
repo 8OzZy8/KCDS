@@ -72,6 +72,7 @@ constexpr std::size_t kMaterialSet = 48;
 constexpr std::size_t kClothElementSize = 216;
 constexpr std::size_t kSimulation = 56;
 constexpr std::size_t kSimulationSet = 64;
+constexpr std::size_t kMostRise = 172;
 constexpr std::size_t kBlendJoint = 192;
 constexpr std::size_t kBlendJointSet = 200;
 // C_JointElement: its rotation is a quaternion x, y, z, w; its simulation another object, or none.
@@ -98,6 +99,11 @@ constexpr std::uint32_t kBodyParts[] = {kHead, kTorso, 3, 4, 5, kFeet, kNeck, kW
 // the skirts made for him are drawn that much wider on her.
 constexpr float kSkirtRoom = 0.02f;
 
+// How far above its animated place simulated cloth may get before the game pulls it back (metres;
+// MaxAnimDistance, 100 on most pieces). His skeleton holds a skirt off at the hips too, hers only
+// at the legs, and after a quick turn a skirt stayed caught behind her thigh.
+constexpr float kRise = 0.10f;
+
 constexpr char kCharacters[] = "Objects/characters/";
 constexpr char kMaleBody[] = "Objects/characters/humans/male/body/male_body.skin";
 constexpr char kFemaleBody[] = "Objects/characters/humans/female/body/female_body_naked.skin";
@@ -107,7 +113,7 @@ constexpr char kFemaleHead[] = "Objects/characters/humans/female/head/f_head_000
 constexpr char kMaleSkeleton[] = "Objects/characters/humans/male/skeleton/male.chr";
 constexpr char kFemaleSkeleton[] = "Objects/characters/humans/female/skeleton/female.chr";
 // A new fitting gives the cached files a new name.
-constexpr char kFitVersion[] = "27";
+constexpr char kFitVersion[] = "28";
 
 // ICryPak by byte offset in its vtable: FOpen, FReadRaw, FGetSize, FClose, OpenPacks.
 constexpr std::size_t kPakOpen = 288;
@@ -492,7 +498,7 @@ bool fit_element(Direction& direction, const std::string& file_path, const std::
   if (!done) {
     SimulatedMesh simulated;
     if (direction.made_for == kMale) {
-      options.skirt_room = part == kWaist ? kSkirtRoom : 0.0f;
+      options.skirt_room = part == kWaist || part == kTorso ? kSkirtRoom : 0.0f;
       options.hanging_room = kSkirtRoom;
     }
     options.is_simulated = true;
@@ -579,6 +585,9 @@ Fitted make_fitted(Direction& direction, void* component) {
     if (keeps_body) {
       static_cast<std::uint8_t*>(swap.shared[0])[kKeepBodyLayer] = 1;
       over_body = true;
+    }
+    if (cloth && direction.made_for == kMale && (part == kWaist || part == kTorso)) {
+      std::memcpy(static_cast<std::uint8_t*>(swap.shared[0]) + kMostRise, &kRise, sizeof(kRise));
     }
     swaps.push_back(swap);
     skirt = skirt || part == kWaist;
