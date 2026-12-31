@@ -89,10 +89,38 @@ bool current_player_command_body(void* opaque, const integration::PlayerEngineSc
          client->peer().current_player_engine_commands(scope);
 }
 
+// How the local player's body lies (knockout/lying_awake.hpp).
+kcds::runtime::knockout::LyingBody lying_body(void* actor, void* soul) {
+  namespace knockout = kcds::runtime::knockout;
+  knockout::LyingBody lying;
+  const int profile = physics_profile(actor);
+  lying.ragdoll = profile == int(PhysicsProfile::Ragdoll) || profile == int(PhysicsProfile::Sleep);
+  // The restrictions of the game's fallen action (scope 7) and of its getting up (scope 9).
+  const auto model =
+      actor ? *reinterpret_cast<const std::uint8_t**>(static_cast<std::uint8_t*>(actor) + 2448)
+            : nullptr;
+  lying.game_owns_fall = model && (model[951] != 0 || model[953] != 0);
+  lying.unconscious =
+      knockout::observe_body(soul, soul, native_soul_is_unconscious) != knockout::BodyState::Awake;
+  return lying;
+}
+
+// A body still lying awake after its revive, with nothing of the game's to get it up.
+void stand_up_lying_awake() {
+  auto& binding = player_command_binding;
+  if (!binding.actor || local_combat_actor.load() != binding.actor ||
+      !binding.lying_awake.update(GetTickCount64(), lying_body(binding.actor, binding.soul))) {
+    return;
+  }
+  const bool alive = set_physics_profile(binding.actor, PhysicsProfile::Alive);
+  log("KNOCKOUT local player lay awake after the revive: alive again=%u", unsigned(alive));
+}
+
 void run_player_commands() {
   if (!player_command_binding.scope.incarnation || player_command_binding.failed) {
     return;
   }
+  stand_up_lying_awake();
   integration::PlayerEngineCommandDiagnostics diagnostics;
   {
     std::lock_guard<std::mutex> lock(network_mutex);
@@ -141,8 +169,7 @@ void run_player_commands() {
     // profile, as a trampled body does (riding/trample.hpp), instead of standing about half a
     // second before the game's ragdoll topples it.
     if (request.fall && context.actor) {
-      player_command_binding.fell_asleep =
-          set_physics_profile(context.actor, PhysicsProfile::Sleep);
+      set_physics_profile(context.actor, PhysicsProfile::Sleep);
       log("PLAYER COMMANDS knock-out falls at once");
     }
   };
@@ -152,11 +179,12 @@ void run_player_commands() {
     // unconsciousness alone left it lying for good on every screen. It is made
     // alive again first, as a trampled body is when its fall ends (riding/trample.cpp), so the
     // game's own getting up plays.
-    if (player_command_binding.fell_asleep && context.actor) {
+    if (kcds::runtime::knockout::revive_stands_body_up(lying_body(context.actor, context.soul))) {
       const bool alive = set_physics_profile(context.actor, PhysicsProfile::Alive);
-      player_command_binding.fell_asleep = false;
-      log("PLAYER COMMANDS revive of a body that fell at once: alive again=%u", unsigned(alive));
+      log("PLAYER COMMANDS revive of a body the game does not get up: alive again=%u",
+          unsigned(alive));
     }
+    player_command_binding.lying_awake.revived(GetTickCount64());
     discard_held_hits("ordered local revive");
     // Completed earlier setters belong before this revive. Cancelled pending contacts must not
     // hold those reports behind an old-life ruling barrier.

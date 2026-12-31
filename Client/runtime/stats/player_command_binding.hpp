@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "kcd2s/core/ids.hpp"
+#include "../knockout/lying_awake.hpp"
 #include "player_commands.hpp"
 
 namespace kcds::game_client {
@@ -17,9 +18,8 @@ struct PlayerCommandBinding {
   std::uint64_t session = 0;
   std::uint64_t observed_overflows = 0;
   bool failed = false;
-  // The body lies as the game's sleeping ragdoll since setHealth(0, { fall: true }) until a revive
-  // makes it alive again.
-  bool fell_asleep = false;
+  // The body after a revive, until it stands.
+  kcds::runtime::knockout::LyingAwake lying_awake;
   kcds::runtime::stats::PlayerCommandRunner runner;
 };
 extern PlayerCommandBinding player_command_binding;

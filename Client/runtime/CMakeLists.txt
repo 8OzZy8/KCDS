@@ -5,6 +5,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES hud/tests/common_events_test.cpp)
   kcd2s_add_test(NAME runtime.hud_knockout_clips TARGET test_runtime_hud_knockout_clips
     SOURCES hud/tests/knockout_clips_test.cpp)
+  kcd2s_add_test(NAME runtime.lying_awake TARGET test_runtime_lying_awake
+    SOURCES knockout/lying_awake_test.cpp)
   kcd2s_add_test(NAME runtime.collision_source TARGET test_runtime_collision_source
     SOURCES combat/collision_source_test.cpp)
   kcd2s_add_test(NAME runtime.material_capacity TARGET test_runtime_material_capacity
