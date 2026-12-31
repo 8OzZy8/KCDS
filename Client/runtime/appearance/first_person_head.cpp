@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "../props/prop_entity.hpp"
+#include "MinHook.h"
 #include "first_person_group.hpp"
 
 namespace kcds::runtime::appearance::first_person_head {
@@ -134,10 +135,30 @@ void set_first_person_group(void* actor, bool on) {
   bytes[kActorViewDetail] = detail;
 }
 
+// The game calls the switch again for whatever is put on in first person, a visor that closes too,
+// and would hide it with the head. While this module keeps the group off, it stays off.
+void __fastcall guarded_view_switch(void* actor, bool first_person, std::uint8_t detail) {
+  auto* bytes = static_cast<std::uint8_t*>(actor);
+  if (first_person && bytes[kActorFirstPerson] != 0 && group.is_off(actor)) {
+    bytes[kActorViewDetail] = detail;
+    return;
+  }
+  view_switch(actor, first_person, detail);
+}
+
 }  // namespace
 
-void install(void* found) {
+bool install(void* found) {
+  if (!found) {
+    return false;
+  }
+  if (MH_CreateHook(found, reinterpret_cast<void*>(guarded_view_switch),
+                    reinterpret_cast<void**>(&view_switch)) == MH_OK &&
+      MH_EnableHook(found) == MH_OK) {
+    return true;
+  }
   view_switch = reinterpret_cast<ViewSwitch>(found);
+  return false;
 }
 
 void keep(void* actor, void* entity, const float* camera, bool animating, Logger log) {

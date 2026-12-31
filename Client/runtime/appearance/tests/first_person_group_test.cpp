@@ -42,6 +42,16 @@ KCD2S_TEST(first_person_group, turns_at_once_on_a_finished_body) {
   KCD2S_CHECK(group.next(&first_actor, old_parts, true, true) == GroupTurn::None);
 }
 
+KCD2S_TEST(first_person_group, tells_whether_it_is_off) {
+  FirstPersonGroup group;
+  KCD2S_CHECK(waits(group, &first_actor, old_parts, false));
+  KCD2S_CHECK(!group.is_off(&first_actor));
+  KCD2S_CHECK(group.next(&first_actor, old_parts, true, false) == GroupTurn::Off);
+  KCD2S_CHECK(group.is_off(&first_actor) && !group.is_off(&second_actor));
+  KCD2S_CHECK(group.next(&first_actor, old_parts, true, true) == GroupTurn::On);
+  KCD2S_CHECK(!group.is_off(&first_actor));
+}
+
 KCD2S_TEST(first_person_group, turns_off_again_for_the_head_parts_of_a_rebuilt_body) {
   FirstPersonGroup group;
   KCD2S_CHECK(waits(group, &first_actor, old_parts, false));

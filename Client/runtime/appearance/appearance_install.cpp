@@ -118,10 +118,13 @@ void install_appearance_guards(const kcds::runtime::book::Natives& natives) {
   components.string_assign = natives.string_assign;
   kcds::runtime::appearance::components::install(components, log);
   // The view switch, which turns the player's own head's FirstPersonView group.
-  kcds::runtime::appearance::first_person_head::install(resolve_unique(
-      "FirstPersonViewSwitch",
-      "48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 30 41 8A F0 40 8A FA 48 8B D9 E8 ?? ?? ?? ?? 84 "
-      "C0 74 17 E8"));
+  log("APPEARANCE first person view switch %s",
+      kcds::runtime::appearance::first_person_head::install(
+          resolve_unique("FirstPersonViewSwitch",
+                         "48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 30 41 8A F0 40 8A FA 48 8B D9 "
+                         "E8 ?? ?? ?? ?? 84 C0 74 17 E8"))
+          ? "installed"
+          : "unavailable");
   // A woman's local body on her own skeleton: CEntity::LoadCharacter.
   log("APPEARANCE player skeleton swap %s",
       kcds::runtime::appearance::player_skeleton::install(

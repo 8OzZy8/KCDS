@@ -43,6 +43,11 @@ class FirstPersonGroup {
     return GroupTurn::Off;
   }
 
+  // Whether the actor's group is off now.
+  bool is_off(const void* actor) const {
+    return off_ && actor_ == actor;
+  }
+
   // The head parts after the group was turned off: should the turn itself have made new ones, they
   // are not taken for a rebuilt body.
   void turned_off(std::vector<void*> parts) {
