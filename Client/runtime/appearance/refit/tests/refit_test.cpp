@@ -989,13 +989,14 @@ namespace {
 // A trunk with one arm beside it, as rings `off` metres off the skin.
 SkinFile trunk(float radius, float off) {
   SkinFile skin;
-  const char* names[] = {"Hips", "Spine3", "LeftArm"};
-  const float heights[] = {1.0f, 1.3f, 1.45f};
-  for (int joint = 0; joint < 3; ++joint) {
+  const char* names[] = {"Hips", "Spine3", "LeftArm", "LeftHand"};
+  const float heights[] = {1.0f, 1.3f, 1.45f, 0.9f};
+  for (int joint = 0; joint < 4; ++joint) {
     Joint one;
     one.name = names[joint];
     one.parent = joint - 1;
     one.bind = kIdentity;
+    one.bind[3] = joint < 2 ? 0.0f : -0.4f;
     one.bind[11] = heights[joint];
     skin.joints.push_back(one);
   }
@@ -1015,7 +1016,7 @@ SkinFile trunk(float radius, float off) {
     }
   };
   rings(0.0f, radius, 0);
-  rings(0.4f, 0.04f, 2);
+  rings(-0.4f, radius / 4, 2);
   return skin;
 }
 
@@ -1040,9 +1041,9 @@ KCD2S_TEST(refit, a_coat_stands_off_a_slimmer_trunk_by_its_size) {
   KCD2S_CHECK(std::fabs(off_trunk(shirt, 45) - 0.015f) < 0.002f);
   // Far below the hips it hangs as it did.
   KCD2S_CHECK(off_trunk(coat, 5) > 0.036f);
-  // The sleeve does not go with the trunk.
+  // The sleeve goes with the arm in the same way.
   const std::size_t sleeve = (81 + 45) * 48 * 3;
-  KCD2S_CHECK(std::fabs(coat[sleeve] - 0.48f) < 0.002f);
+  KCD2S_CHECK(std::fabs(coat[sleeve] + 0.4f - 0.03f - 0.03f) < 0.002f);
 }
 
 KCD2S_TEST(refit, a_turned_joint_keeps_its_inverse) {

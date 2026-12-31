@@ -23,10 +23,10 @@
 // not with the joints of the spine inside. A helmet or a cap is nearly rigid, so what her head
 // holds goes with the size of the whole head, and the mail below it as a collar does. Her neck is
 // shorter and thinner than his and her joints there lie farther apart: what goes round it takes its
-// size, so that a collar leaves as much of it bare as on him. Round her slimmer trunk a coat that
-// stood off as many centimetres as on him would look wide, so it stands off by the size of the
-// trunk. Last, what
-// came to lie inside her skin or barely off it is brought out, layers in the order they had on him.
+// size, so that a collar leaves as much of it bare as on him. Round her slimmer trunk and arms a
+// coat that stood off as many centimetres as on him would look wide, so it stands off by their
+// size. Last, what came to lie inside her skin or barely off it is brought out, layers in the order
+// they had on him.
 #pragma once
 
 #include <array>
@@ -138,10 +138,11 @@ class BodyField {
   bool on_her_neck(const std::array<float, 3>& point, bool over_clothes,
                    std::array<float, 3>& place, float& share) const;
 
-  // Takes what lay at `point` round his trunk and lies at `place` round hers in, until it stands
-  // off her as far as it did off him in the size of the two trunks. Never outwards. It acts from
-  // the chest to the hips and fades to the shoulders and the thighs.
-  void take_in(const std::array<float, 3>& point, std::array<float, 3>& place) const;
+  // Takes what lay at `point` round his trunk or an arm and lies at `place` round hers in, until
+  // it stands off her as far as it did off him in the size of the two. Never outwards. `arm`: how
+  // much of it is a sleeve. On the trunk it acts from the chest to the hips and fades to the
+  // shoulders and the thighs, on an arm from the shoulder to the wrist.
+  void take_in(const std::array<float, 3>& point, float arm, std::array<float, 3>& place) const;
 
   // As off_him() and off_her(), for the skin of the heads.
   bool off_his_head(const std::array<float, 3>& point, float& off,
@@ -221,23 +222,30 @@ class BodyField {
   };
   static Neck neck_of(const Skin& body, const Skin& head, const std::vector<Joint>& joints);
 
-  // The outline of a trunk without its arms: at even heights from `low` up the middle and how far
-  // off it the skin lies in each direction.
-  struct Trunk {
+  // The outline of a trunk or an arm: at even steps along a line through it the middle and how far
+  // off it the skin lies in each direction round the line.
+  struct Outline {
     static constexpr std::size_t kSides = 24;
     struct Ring {
-      float middle = 0.0f;
+      std::array<float, 2> middle{};
       std::array<float, kSides> radii{};
     };
-    float low = 0.0f;
+    // A point as seen from the line: how far to its two sides and along it.
+    std::array<float, 3> start{};
+    std::array<std::array<float, 3>, 3> ways{};
     std::vector<Ring> rings;
 
-    // The outline at a height, by how far round a point is, and its mean.
-    Ring at(float height) const;
+    static Outline of(const std::vector<std::array<float, 3>>& skin,
+                      const std::array<float, 3>& start, const std::array<float, 3>& end);
+    std::array<float, 3> seen(const std::array<float, 3>& point) const;
+    Ring at(float along) const;
     static float radius(const Ring& ring, float x, float y);
     static float size(const Ring& ring);
   };
-  static Trunk trunk_of(const Skin& body, const std::vector<Joint>& joints);
+  // The trunk, the left arm and the right one. Empty where the body has none.
+  static std::array<Outline, 3> outlines_of(const Skin& body, const std::vector<Joint>& joints);
+  static void take_in(const Outline& his, const Outline& hers, const std::array<float, 3>& point,
+                      float share, std::array<float, 3>& place);
 
   Cell cell_of(const std::array<float, 3>& point) const;
 
@@ -258,15 +266,16 @@ class BodyField {
   std::vector<Joint> her_joints_;
   Neck his_neck_;
   Neck her_neck_;
-  Trunk his_trunk_;
-  Trunk her_trunk_;
-  // The heights on him from which clothes go with the trunk whole, and where they stop to.
-  struct {
-    float bottom = 0.0f;
-    float hips = 0.0f;
-    float chest = 0.0f;
-    float shoulders = 0.0f;
-  } reach_;
+  std::array<Outline, 3> his_outlines_;
+  std::array<Outline, 3> her_outlines_;
+  // How far along each of his clothes begin to go with it, do so whole, and no more.
+  struct Reach {
+    float begins = 0.0f;
+    float whole = 0.0f;
+    float whole_to = 0.0f;
+    float ends = 0.0f;
+  };
+  std::array<Reach, 3> reaches_;
   // The way each of his vertices goes with her joints, and the same thinned out.
   std::vector<std::array<float, 3>> carried_;
   std::vector<std::array<float, 3>> patch_points_;
