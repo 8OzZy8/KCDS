@@ -986,17 +986,17 @@ KCD2S_TEST(refit, a_collar_takes_the_size_of_her_neck) {
 
 namespace {
 
-// A trunk with one arm beside it, as rings `off` metres off the skin.
+// A trunk that goes down to the ankles with one arm beside it, as rings `off` metres off the skin.
 SkinFile trunk(float radius, float off) {
   SkinFile skin;
-  const char* names[] = {"Hips", "Spine3", "LeftArm", "LeftHand"};
-  const float heights[] = {1.0f, 1.3f, 1.45f, 0.9f};
-  for (int joint = 0; joint < 4; ++joint) {
+  const char* names[] = {"Hips", "Spine3", "LeftArm", "LeftHand", "LeftLeg", "LeftFoot"};
+  const float heights[] = {1.0f, 1.3f, 1.45f, 0.9f, 0.8f, 0.7f};
+  for (int joint = 0; joint < 6; ++joint) {
     Joint one;
     one.name = names[joint];
     one.parent = joint - 1;
     one.bind = kIdentity;
-    one.bind[3] = joint < 2 ? 0.0f : -0.4f;
+    one.bind[3] = joint == 2 || joint == 3 ? -0.4f : 0.0f;
     one.bind[11] = heights[joint];
     skin.joints.push_back(one);
   }
@@ -1044,6 +1044,93 @@ KCD2S_TEST(refit, a_coat_stands_off_a_slimmer_trunk_by_its_size) {
   // The sleeve goes with the arm in the same way.
   const std::size_t sleeve = (81 + 45) * 48 * 3;
   KCD2S_CHECK(std::fabs(coat[sleeve] + 0.4f - 0.03f - 0.03f) < 0.002f);
+}
+
+KCD2S_TEST(refit, a_loose_coat_is_drawn_in_at_the_hips_and_stays_wide_at_the_hem) {
+  const SkinFile his = trunk(0.16f, 0.0f);
+  FieldSettings settings;
+  settings.loose = 0.5f;
+  BodyField field;
+  KCD2S_CHECK(field.build(his, his.joints, his, settings));
+  const auto off_hips = [&](float off, std::size_t ring) {
+    const SkinFile coat = trunk(0.16f, off);
+    const std::vector<float> places =
+        fit(coat, carry(coat.joints, his.joints), field, Worn::Clothes);
+    return std::hypot(places[ring * 48 * 3], places[ring * 48 * 3 + 1]) - 0.16f;
+  };
+  // What is close stays; of the rest over it half is left, and no layer passes another.
+  KCD2S_CHECK(std::fabs(off_hips(0.012f, 30) - 0.012f) < 0.001f);
+  KCD2S_CHECK(std::fabs(off_hips(0.055f, 30) - 0.035f) < 0.001f);
+  KCD2S_CHECK(off_hips(0.055f, 30) > off_hips(0.05f, 30) + 0.002f);
+  KCD2S_CHECK(off_hips(0.055f, 3) > 0.053f);
+  // What hangs from the belt lies on the skirt.
+  KCD2S_CHECK(std::fabs(field.skirt_off({0.2f, 0.0f, 1.0f}, 0.055f) - 0.035f) < 0.001f);
+}
+
+namespace {
+
+// A trunk on two legs, as rings `off` metres off the skin.
+SkinFile legs(float radius, float off) {
+  SkinFile skin;
+  const char* names[] = {"Hips",     "Spine3",     "LeftArm",  "LeftUpLeg", "LeftLeg",
+                         "LeftFoot", "RightUpLeg", "RightLeg", "RightFoot"};
+  const float heights[] = {1.0f, 1.3f, 1.45f, 0.95f, 0.5f, 0.1f, 0.95f, 0.5f, 0.1f};
+  const float sides[] = {0.0f, 0.0f, 0.0f, -0.13f, -0.13f, -0.13f, 0.13f, 0.13f, 0.13f};
+  for (int joint = 0; joint < 9; ++joint) {
+    Joint one;
+    one.name = names[joint];
+    one.parent = joint - 1;
+    one.bind = kIdentity;
+    one.bind[3] = sides[joint];
+    one.bind[11] = heights[joint];
+    skin.joints.push_back(one);
+  }
+  constexpr int kAround = 48;
+  const auto rings = [&](std::uint16_t joint, float around, float from, int count) {
+    for (int ring = 0; ring <= count; ++ring) {
+      for (int step = 0; step < kAround; ++step) {
+        const float angle = 2.0f * 3.14159265f * float(step) / float(kAround);
+        const float x = std::cos(angle);
+        const float y = std::sin(angle);
+        skin.positions.insert(
+            skin.positions.end(),
+            {sides[joint] + x * (around + off), y * (around + off), from + 0.01f * float(ring)});
+        skin.normals.insert(skin.normals.end(), {x, y, 0.0f});
+        skin.influences.push_back({{joint, 0, 0, 0}, {1.0f, 0.0f, 0.0f, 0.0f}});
+      }
+    }
+  };
+  rings(3, radius, 0.05f, 90);
+  rings(6, radius, 0.05f, 90);
+  rings(0, 2.0f * radius, 0.96f, 60);
+  return skin;
+}
+
+}  // namespace
+
+KCD2S_TEST(refit, hose_go_round_each_leg_and_a_skirt_round_both) {
+  const SkinFile his = legs(0.08f, 0.0f);
+  FieldSettings settings;
+  settings.loose = 0.5f;
+  BodyField field;
+  KCD2S_CHECK(field.build(his, his.joints, his, settings));
+  const SkinFile hose = legs(0.08f, 0.035f);
+  const std::vector<float> on_legs = fit(hose, carry(hose.joints, his.joints), field, Worn::Hose);
+  // In the middle of the thigh, all round the leg.
+  for (std::size_t step = 0; step < 48; ++step) {
+    const std::size_t at = (60 * 48 + step) * 3;
+    const float off = std::hypot(on_legs[at] + 0.13f, on_legs[at + 1]) - 0.08f;
+    KCD2S_CHECK(std::fabs(off - 0.025f) < 0.001f);
+  }
+  // Between the legs a skirt is stretched from one to the other, so in front it stands off that
+  // line and is not drawn in to a hollow.
+  SkinFile skirt = legs(0.08f, 0.0f);
+  skirt.positions = {0.0f, 0.12f, 0.75f, 0.0f, 0.09f, 0.75f};
+  skirt.normals = {0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+  skirt.influences.resize(2);
+  const std::vector<float> over = fit(skirt, carry(skirt.joints, his.joints), field, Worn::Clothes);
+  KCD2S_CHECK(std::fabs(over[1] - 0.1075f) < 0.001f);
+  KCD2S_CHECK(std::fabs(over[4] - 0.09f) < 0.001f);
 }
 
 KCD2S_TEST(refit, a_turned_joint_keeps_its_inverse) {

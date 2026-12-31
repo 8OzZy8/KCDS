@@ -16,8 +16,8 @@ using Vec3 = std::array<float, 3>;
 
 // How near a simulated vertex lies to the joint it moves, as the game looks for it (metres).
 constexpr float kDrivenWithin = 0.01f;
-// A skirt is widened whole from this far below its top on (metres).
-constexpr float kWidensOver = 0.15f;
+// A skirt is widened whole from this far below its top on (metres): at the thighs, not at the hips.
+constexpr float kWidensOver = 0.30f;
 // Nearer to its middle line than this it is widened less.
 constexpr float kMiddle = 0.08f;
 
@@ -178,7 +178,8 @@ std::vector<std::uint8_t> fit_piece(const std::vector<std::uint8_t>& bytes,
     }
   }
   std::vector<std::optional<JointMove>> hung(skin.joints.size());
-  if (!options.is_simulated && options.worn == Worn::Clothes && !moved.empty()) {
+  const bool can_hang = options.worn == Worn::Clothes || options.worn == Worn::Hose;
+  if (!options.is_simulated && can_hang && !moved.empty()) {
     hung = hang(skin, carried, field, options.hanging_room, options.swings, moved);
   }
   std::vector<std::uint8_t> fitted = with_positions(bytes, skin, moved);

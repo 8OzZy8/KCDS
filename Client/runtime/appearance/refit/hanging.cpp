@@ -153,7 +153,7 @@ struct Line {
   }
 };
 
-// Leans the thing out until it keeps off her what it kept off him, and the room of the skirt.
+// Leans the thing out until it lies off her as the skirt under it does, and the room of the skirt.
 void lean_out(const std::vector<Vec3>& points, const BodyField& field, float room, Way& way) {
   for (int round = 0; round < kRounds; ++round) {
     Line line;
@@ -169,7 +169,8 @@ void lean_out(const std::vector<Vec3>& points, const BodyField& field, float roo
       }
       const float below = way.below(point);
       const float part = std::min(below / kRoomOver, 1.0f);
-      const float wanted = off_him + room * part * part * (3.0f - 2.0f * part);
+      const float wanted =
+          field.skirt_off(point, off_him) + room * part * part * (3.0f - 2.0f * part);
       const float by = std::exp(-std::max(off_him, 0.0f) / kAgainst);
       line.add(below, way.off + way.lean * below + wanted - off_her, by);
       out[0] += normal[0] * by;

@@ -134,13 +134,18 @@ constexpr float kOutlineStep = 0.01f;
 constexpr float kOutlineSlice = 0.015f;
 constexpr int kOutlineEven = 4;
 constexpr float kWholeTurn = 6.2831853f;
-// How far below the hips clothes stop to go with the trunk (metres).
-constexpr float kBelowHips = 0.15f;
+// Clothes go with the trunk whole up to this share of the way from the chest to the shoulders.
+constexpr float kUnderArms = 0.4f;
 // How far from the shoulder a sleeve goes with the arm whole, and how far before the hand it stops
 // to; and how far off the arm its skin lies at most (metres).
 constexpr float kShoulderEnds = 0.06f;
 constexpr float kWristBegins = 0.05f;
 constexpr float kWidestArm = 0.10f;
+// The same for a leg. At its top the skin is that of the trunk.
+constexpr float kHipBegins = 0.08f;
+constexpr float kHipEnds = 0.18f;
+constexpr float kAnkleBegins = 0.05f;
+constexpr float kWidestLeg = 0.16f;
 
 // From 0 at `none` to 1 at `whole`, even at both ends.
 float fading(float at, float none, float whole) {
@@ -223,9 +228,16 @@ Matrix34 blended(const Influence& influence, const std::vector<Matrix34>& carrie
 constexpr const char* kHands[] = {"LeftHand", "RightHand"};
 constexpr const char* kShoulders[] = {"LeftArm", "RightArm"};
 constexpr const char* kArms[] = {"LeftArm", "LeftForeArm", "RightArm", "RightForeArm"};
+constexpr const char* kHips[] = {"LeftUpLeg", "RightUpLeg"};
+constexpr const char* kLegs[] = {"LeftUpLeg", "LeftLeg", "RightUpLeg", "RightLeg"};
+constexpr const char* kKnee = "LeftLeg";
 constexpr const char* kFeet[] = {"LeftFoot", "RightFoot"};
 constexpr const char* kToes[] = {"LeftToeBase", "RightToeBase"};
 constexpr const char* kHead = "Head";
+// The outlines of a body in their order: the trunk, two arms and two legs.
+constexpr std::size_t kTrunk = 0;
+constexpr std::size_t kFirstArm = 1;
+constexpr std::size_t kFirstLeg = 3;
 constexpr const char* kFingers[] = {"Thumb", "Index", "Middle", "Ring", "Pinky"};
 
 // What a vertex held by this joint alone is held by.
@@ -275,10 +287,13 @@ std::vector<Hold> holds_of(const SkinFile& skin) {
   const std::vector<bool> on_head = joints_of_head(skin.joints);
   for (std::size_t index = 0; index < joints.size(); ++index) {
     joints[index].head = on_head[index] ? 1.0f : 0.0f;
-    const bool arm = std::any_of(std::begin(kArms), std::end(kArms), [&](const char* name) {
-      return skin.joints[index].name.rfind(name, 0) == 0;
-    });
-    joints[index].arm = arm ? 1.0f : joints[index].hand;
+    const auto one_of = [&](const auto& names) {
+      return std::any_of(std::begin(names), std::end(names), [&](const char* name) {
+        return skin.joints[index].name.rfind(name, 0) == 0;
+      });
+    };
+    joints[index].arm = one_of(kArms) ? 1.0f : joints[index].hand;
+    joints[index].leg = one_of(kLegs) ? 1.0f : joints[index].foot;
   }
   std::vector<Hold> holds(skin.positions.size() / 3);
   for (std::size_t vertex = 0; vertex < std::min(holds.size(), skin.influences.size()); ++vertex) {
@@ -296,6 +311,7 @@ std::vector<Hold> holds_of(const SkinFile& skin) {
       holds[vertex].foot += weight * joint.foot;
       holds[vertex].head += weight * joint.head;
       holds[vertex].arm += weight * joint.arm;
+      holds[vertex].leg += weight * joint.leg;
       if (weight > heaviest) {
         heaviest = weight;
         holds[vertex].finger = joint.finger;
@@ -307,6 +323,7 @@ std::vector<Hold> holds_of(const SkinFile& skin) {
       holds[vertex].foot /= total;
       holds[vertex].head /= total;
       holds[vertex].arm /= total;
+      holds[vertex].leg /= total;
     }
   }
   return holds;
@@ -467,15 +484,25 @@ bool BodyField::build(const SkinFile& male_body, const std::vector<Joint>& her_j
   his_outlines_ = outlines_of(his_, his_joints_);
   her_outlines_ = outlines_of(hers_, her_joints_);
   reaches_ = {};
+  const auto whole_of = [&](std::size_t part) {
+    return kOutlineStep * float(his_outlines_[part].rings.size());
+  };
   Vec3 hips;
   Vec3 chest;
-  if (place_of(his_joints_, "Hips", hips) && place_of(his_joints_, "Spine3", chest)) {
-    reaches_[0] = {0.0f, kBelowHips, kBelowHips + chest[2] - hips[2],
-                   kOutlineStep * float(his_outlines_[0].rings.size())};
+  Vec3 knee;
+  Vec3 ankle;
+  if (place_of(his_joints_, "Hips", hips) && place_of(his_joints_, "Spine3", chest) &&
+      place_of(his_joints_, kKnee, knee) && place_of(his_joints_, kFeet[0], ankle)) {
+    const float under_arms = chest[2] - ankle[2];
+    reaches_[kTrunk] = {0.0f, (hips[2] + knee[2]) / 2 - ankle[2],
+                        under_arms + (whole_of(kTrunk) - under_arms) * kUnderArms,
+                        whole_of(kTrunk)};
   }
-  for (const std::size_t arm : {1, 2}) {
-    const float whole = kOutlineStep * float(his_outlines_[arm].rings.size());
-    reaches_[arm] = {0.0f, kShoulderEnds, whole - kWristBegins, whole};
+  for (const std::size_t side : {0, 1}) {
+    const float arm = whole_of(kFirstArm + side);
+    const float leg = whole_of(kFirstLeg + side);
+    reaches_[kFirstArm + side] = {0.0f, kShoulderEnds, arm - kWristBegins, arm};
+    reaches_[kFirstLeg + side] = {kHipBegins, kHipEnds, leg - kAnkleBegins, leg};
   }
   if (std::none_of(found.begin(), found.end(), [](bool value) { return value; })) {
     points_.clear();
@@ -855,38 +882,102 @@ bool BodyField::on_her_neck(const Vec3& point, bool over_clothes, Vec3& place, f
   return true;
 }
 
-std::array<BodyField::Outline, 3> BodyField::outlines_of(const Skin& body,
-                                                         const std::vector<Joint>& joints) {
-  std::array<Outline, 3> outlines;
-  Vec3 hips;
+std::array<BodyField::Outline, BodyField::kParts> BodyField::outlines_of(
+    const Skin& body, const std::vector<Joint>& joints) {
+  std::array<Outline, kParts> outlines;
+  Vec3 ankle;
   Vec3 shoulder;
-  if (place_of(joints, "Hips", hips) && place_of(joints, kShoulders[0], shoulder)) {
+  if (place_of(joints, kFeet[0], ankle) && place_of(joints, kShoulders[0], shoulder)) {
     std::vector<Vec3> skin;
     for (std::size_t vertex = 0; vertex < body.points.size(); ++vertex) {
       if (body.holds[vertex].arm < 0.5f) {
         skin.push_back(body.points[vertex]);
       }
     }
-    outlines[0] = Outline::of(skin, {0.0f, 0.0f, hips[2] - kBelowHips}, {0.0f, 0.0f, shoulder[2]});
+    outlines[kTrunk] = Outline::of(skin, {0.0f, 0.0f, ankle[2]}, {0.0f, 0.0f, shoulder[2]});
   }
-  for (const std::size_t side : {0, 1}) {
-    Vec3 hand;
-    if (!place_of(joints, kShoulders[side], shoulder) || !place_of(joints, kHands[side], hand)) {
-      continue;
-    }
+  // A limb's skin lies on its side of the body and within so far of the line from its first joint
+  // to its last.
+  const auto limb = [&](const char* first, const char* last, float Hold::* held, float widest) {
+    Vec3 start;
+    Vec3 end;
     std::vector<Vec3> skin;
+    if (!place_of(joints, first, start) || !place_of(joints, last, end)) {
+      return Outline{};
+    }
     for (std::size_t vertex = 0; vertex < body.points.size(); ++vertex) {
       const Vec3& point = body.points[vertex];
-      if (body.holds[vertex].arm >= 0.5f &&
-          length(minus(point, shoulder)) + length(minus(point, hand)) <
-              length(minus(hand, shoulder)) + 2.0f * kWidestArm) {
+      if (body.holds[vertex].*held >= 0.5f && point[0] * start[0] > 0.0f &&
+          length(minus(point, start)) + length(minus(point, end)) <
+              length(minus(end, start)) + 2.0f * widest) {
         skin.push_back(point);
       }
     }
-    outlines[1 + side] = Outline::of(skin, shoulder, hand);
+    return Outline::of(skin, start, end);
+  };
+  for (const std::size_t side : {0, 1}) {
+    outlines[kFirstArm + side] = limb(kShoulders[side], kHands[side], &Hold::arm, kWidestArm);
+    outlines[kFirstLeg + side] = limb(kHips[side], kFeet[side], &Hold::leg, kWidestLeg);
   }
   return outlines;
 }
+
+namespace {
+
+using Vec2 = std::array<float, 2>;
+
+float across(const Vec2& from, const Vec2& one, const Vec2& other) {
+  return (one[0] - from[0]) * (other[1] - from[1]) - (one[1] - from[1]) * (other[0] - from[0]);
+}
+
+// The corners of a string pulled tight round the points, counterclockwise.
+std::vector<Vec2> string_round(std::vector<Vec2> points) {
+  std::sort(points.begin(), points.end());
+  points.erase(std::unique(points.begin(), points.end()), points.end());
+  if (points.size() < 3) {
+    return points;
+  }
+  std::vector<Vec2> corners;
+  const auto add = [&](const Vec2& point, std::size_t kept) {
+    while (corners.size() > kept &&
+           across(corners[corners.size() - 2], corners.back(), point) <= 0) {
+      corners.pop_back();
+    }
+    corners.push_back(point);
+  };
+  for (const Vec2& point : points) {
+    add(point, 1);
+  }
+  const std::size_t lower = corners.size();
+  for (auto point = points.rbegin() + 1; point != points.rend(); ++point) {
+    add(*point, lower);
+  }
+  corners.pop_back();
+  return corners;
+}
+
+// How far from a middle inside it the string lies in a direction.
+float string_off(const std::vector<Vec2>& corners, const Vec2& middle, const Vec2& way) {
+  float off = 0.0f;
+  for (std::size_t index = 0; index < corners.size(); ++index) {
+    const Vec2& one = corners[index];
+    const Vec2& next = corners[(index + 1) % corners.size()];
+    const Vec2 along = {next[0] - one[0], next[1] - one[1]};
+    const Vec2 from = {one[0] - middle[0], one[1] - middle[1]};
+    const float turned = way[0] * along[1] - way[1] * along[0];
+    if (std::fabs(turned) < 1e-9f) {
+      continue;
+    }
+    const float at = (from[0] * along[1] - from[1] * along[0]) / turned;
+    const float share = (from[0] * way[1] - from[1] * way[0]) / turned;
+    if (at > 0.0f && share >= -1e-4f && share <= 1.0001f) {
+      off = std::max(off, at);
+    }
+  }
+  return off;
+}
+
+}  // namespace
 
 BodyField::Outline BodyField::Outline::of(const std::vector<Vec3>& skin, const Vec3& start,
                                           const Vec3& end) {
@@ -917,40 +1008,27 @@ BodyField::Outline BodyField::Outline::of(const std::vector<Vec3>& skin, const V
   }
   for (std::size_t index = 0; index < rings.size(); ++index) {
     const float at = kOutlineStep * float(index);
-    std::vector<std::array<float, 2>> slice;
-    constexpr float kFar = std::numeric_limits<float>::max();
-    std::array<float, 2> low = {kFar, kFar};
-    std::array<float, 2> high = {-kFar, -kFar};
+    std::vector<Vec2> slice;
     for (const Vec3& place : places) {
       if (std::fabs(place[2] - at) < kOutlineSlice) {
         slice.push_back({place[0], place[1]});
-        for (std::size_t axis = 0; axis < 2; ++axis) {
-          low[axis] = std::min(low[axis], place[axis]);
-          high[axis] = std::max(high[axis], place[axis]);
-        }
       }
     }
-    if (slice.empty()) {
+    const std::vector<Vec2> corners = string_round(std::move(slice));
+    if (corners.size() < 3) {
       continue;
     }
     found[index] = true;
     Ring& ring = rings[index];
-    ring.middle = {(low[0] + high[0]) / 2, (low[1] + high[1]) / 2};
-    for (const std::array<float, 2>& point : slice) {
-      const float x = point[0] - ring.middle[0];
-      const float y = point[1] - ring.middle[1];
-      const float turn = std::atan2(x, y) / kWholeTurn + 1.0f;
-      const auto side = std::size_t(turn * float(kSides) + 0.5f) % kSides;
-      ring.radii[side] = std::max(ring.radii[side], std::hypot(x, y));
+    for (std::size_t axis = 0; axis < 2; ++axis) {
+      const auto [low, high] =
+          std::minmax_element(corners.begin(), corners.end(),
+                              [axis](const Vec2& a, const Vec2& b) { return a[axis] < b[axis]; });
+      ring.middle[axis] = ((*low)[axis] + (*high)[axis]) / 2;
     }
-    // A direction without a vertex lies between its neighbours.
-    const std::array<float, kSides> seen = ring.radii;
     for (std::size_t side = 0; side < kSides; ++side) {
-      for (std::size_t away = 1; ring.radii[side] <= 0.0f && away < kSides / 2; ++away) {
-        const float one = seen[(side + away) % kSides];
-        const float other = seen[(side + kSides - away) % kSides];
-        ring.radii[side] = one > 0.0f && other > 0.0f ? (one + other) / 2 : std::max(one, other);
-      }
+      const float turn = kWholeTurn * float(side) / float(kSides);
+      ring.radii[side] = string_off(corners, ring.middle, {std::sin(turn), std::cos(turn)});
     }
   }
   outline.rings.resize(rings.size());
@@ -1021,29 +1099,31 @@ float BodyField::Outline::size(const Ring& ring) {
   return sum / float(kSides);
 }
 
-void BodyField::take_in(const Vec3& point, float arm, Vec3& place) const {
+float BodyField::Reach::share(float along) const {
+  return fading(along, begins, whole) * fading(along, ends, whole_to);
+}
+
+void BodyField::take_in(const Vec3& point, float arm, float leg, Vec3& place) const {
   const Vec3 before = place;
-  const std::array<float, 3> parts = {1.0f - arm, point[0] < 0.0f ? arm : 0.0f,
-                                      point[0] < 0.0f ? 0.0f : arm};
-  for (std::size_t part = 0; part < parts.size(); ++part) {
-    if (parts[part] <= 0.0f || his_outlines_[part].rings.empty() ||
-        her_outlines_[part].rings.empty()) {
+  const std::size_t side = point[0] < 0.0f ? 0 : 1;
+  const std::pair<std::size_t, float> parts[] = {
+      {kTrunk, 1.0f - arm - leg}, {kFirstArm + side, arm}, {kFirstLeg + side, leg}};
+  for (const auto& [part, held] : parts) {
+    if (held <= 0.0f || his_outlines_[part].rings.empty() || her_outlines_[part].rings.empty()) {
       continue;
     }
-    const Reach& reach = reaches_[part];
-    const float along = his_outlines_[part].seen(point)[2];
-    const float share = parts[part] * fading(along, reach.begins, reach.whole) *
-                        fading(along, reach.ends, reach.whole_to);
+    const float share = held * reaches_[part].share(his_outlines_[part].seen(point)[2]);
     if (share > 0.0f) {
       Vec3 taken = before;
-      take_in(his_outlines_[part], her_outlines_[part], point, share, taken);
+      take_in(part, point, share, taken);
       place = plus(place, minus(taken, before), 1.0f);
     }
   }
 }
 
-void BodyField::take_in(const Outline& his, const Outline& hers, const Vec3& point, float share,
-                        Vec3& place) {
+void BodyField::take_in(std::size_t part, const Vec3& point, float share, Vec3& place) const {
+  const Outline& his = his_outlines_[part];
+  const Outline& hers = her_outlines_[part];
   const Vec3 on_him = his.seen(point);
   const Vec3 on_her = hers.seen(place);
   const Outline::Ring his_ring = his.at(on_him[2]);
@@ -1054,13 +1134,33 @@ void BodyField::take_in(const Outline& his, const Outline& hers, const Vec3& poi
   const float y = on_her[1] - her_ring.middle[1];
   const float off = std::hypot(his_x, his_y) - Outline::radius(his_ring, his_x, his_y);
   const float now = std::hypot(x, y);
-  const float size = Outline::size(her_ring) / Outline::size(his_ring);
-  const float wanted = Outline::radius(her_ring, x, y) + std::max(off, 0.0f) * size;
+  const float wanted = Outline::radius(her_ring, x, y) +
+                       drawn_in(off, Outline::size(his_ring), Outline::size(her_ring));
   if (now <= wanted) {
     return;
   }
   const float by = (wanted / now - 1.0f) * share;
   place = plus(plus(place, hers.ways[0], x * by), hers.ways[1], y * by);
+}
+
+float BodyField::drawn_in(float off, float his_size, float her_size) const {
+  const float over = std::max(off - settings_.close, 0.0f);
+  const float kept = std::clamp(off, 0.0f, settings_.close) + over * settings_.loose;
+  return kept * std::min(her_size / his_size, 1.0f);
+}
+
+float BodyField::skirt_off(const Vec3& point, float off) const {
+  const Outline& his = his_outlines_[kTrunk];
+  const Outline& hers = her_outlines_[kTrunk];
+  if (off <= 0.0f || his.rings.empty() || hers.rings.empty()) {
+    return off;
+  }
+  const float along = his.seen(point)[2];
+  // Her ring at the same share of the height.
+  const float hers_along = along * float(hers.rings.size()) / float(his.rings.size());
+  const float wanted =
+      drawn_in(off, Outline::size(his.at(along)), Outline::size(hers.at(hers_along)));
+  return off + (wanted - off) * reaches_[kTrunk].share(along);
 }
 
 bool BodyField::on_her_head(const Vec3& point, Vec3& place) const {
@@ -1258,7 +1358,8 @@ std::vector<float> fit(const SkinFile& piece, const Carried& carried, const Body
     }
     const Vec3 on_her = plus(points[vertex], way, 1.0f);
     places[vertex] = plus(on_her, field.move_at(on_her, holds[vertex].finger), 1.0f);
-    field.take_in(points[vertex], holds[vertex].arm, places[vertex]);
+    const float leg = worn == Worn::Hose || worn == Worn::Shoe ? holds[vertex].leg : 0.0f;
+    field.take_in(points[vertex], holds[vertex].arm, leg, places[vertex]);
     Vec3 on_neck;
     float share = 0.0f;
     const bool at_neck = field.on_her_neck(points[vertex], worn == Worn::Hood, on_neck, share);

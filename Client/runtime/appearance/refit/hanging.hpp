@@ -1,8 +1,8 @@
 // What hangs from the belt: a pouch, a satchel, a dagger or the belt's own end, each held by a
 // joint of its own under the spine or the hips, on which it swings. Fitted vertex by vertex it
 // would shrink, and it would stay behind where the skirt under it goes out over her hips. So it
-// moves whole: it keeps off her what it kept off him, and leans out with the skirt from its joint
-// down.
+// moves whole: it lies off her as far as the skirt under it does, and leans out with it from its
+// joint down.
 //
 // Its weight turns the axis of its joint to the vertical. On him the axis leans outward and his
 // hips hold the thing off his skirt; the female skeleton has no such shape for it. So on her the

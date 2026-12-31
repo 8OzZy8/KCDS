@@ -25,8 +25,9 @@
 // shorter and thinner than his and her joints there lie farther apart: what goes round it takes its
 // size, so that a collar leaves as much of it bare as on him. Round her slimmer trunk and arms a
 // coat that stood off as many centimetres as on him would look wide, so it stands off by their
-// size. Last, what came to lie inside her skin or barely off it is brought out, layers in the order
-// they had on him.
+// size, and what is loose is drawn in as a woman's cut is: close at the waist and the hips, wide
+// again at the hem. Last, what came to lie inside her skin or barely off it is brought out, layers
+// in the order they had on him.
 #pragma once
 
 #include <array>
@@ -50,7 +51,7 @@ Carried carry(const std::vector<Joint>& piece_joints, const std::vector<Joint>& 
 // vertex knows its own: 1 to 5 on the left hand, 6 to 10 on the right. `hand`: the share of its
 // weights on the joints of a hand. `foot`: the same for a foot, the left one (0) or the right (1).
 // `head`: the same for the head and what hangs on it, as a visor does. `arm`: the same for an arm
-// from the shoulder's joint on, its hand too.
+// from the shoulder's joint on, its hand too. `leg`: the same for a leg from the hip's joint on.
 constexpr int kNoFinger = 0;
 struct Hold {
   int finger = kNoFinger;
@@ -59,6 +60,7 @@ struct Hold {
   float foot = 0.0f;
   float head = 0.0f;
   float arm = 0.0f;
+  float leg = 0.0f;
 };
 std::vector<Hold> holds_of(const SkinFile& skin);
 
@@ -94,6 +96,10 @@ struct FieldSettings {
   float over = 0.04f;
   // And this much more, as the clothes under it do not go quite the way it goes.
   float apart = 0.004f;
+  // Cloth that stood farther off him than `close` keeps this share of what is over it: 1 leaves the
+  // cut as loose as it was. It never lets a layer pass another one.
+  float close = 0.015f;
+  float loose = 1.0f;
 };
 
 class BodyField {
@@ -138,11 +144,17 @@ class BodyField {
   bool on_her_neck(const std::array<float, 3>& point, bool over_clothes,
                    std::array<float, 3>& place, float& share) const;
 
-  // Takes what lay at `point` round his trunk or an arm and lies at `place` round hers in, until
-  // it stands off her as far as it did off him in the size of the two. Never outwards. `arm`: how
-  // much of it is a sleeve. On the trunk it acts from the chest to the hips and fades to the
-  // shoulders and the thighs, on an arm from the shoulder to the wrist.
-  void take_in(const std::array<float, 3>& point, float arm, std::array<float, 3>& place) const;
+  // Takes what lay at `point` round his trunk, an arm or a leg and lies at `place` round hers in,
+  // until it stands off her as far as it did off him in the size of the two and in the cut she is
+  // to have (FieldSettings::loose). Never outwards. `arm` and `leg`: how much of it is a sleeve or
+  // a trouser leg. Round the trunk it acts from the chest down to the middle of the thighs, both
+  // legs being one there as they are for a skirt, and fades to the shoulders and the ankles; on an
+  // arm it acts from the shoulder to the wrist, on a leg from the thigh to the ankle.
+  void take_in(const std::array<float, 3>& point, float arm, float leg,
+               std::array<float, 3>& place) const;
+
+  // How far off her a skirt comes to stand at a point of his space that stood `off` him.
+  float skirt_off(const std::array<float, 3>& point, float off) const;
 
   // As off_him() and off_her(), for the skin of the heads.
   bool off_his_head(const std::array<float, 3>& point, float& off,
@@ -222,8 +234,9 @@ class BodyField {
   };
   static Neck neck_of(const Skin& body, const Skin& head, const std::vector<Joint>& joints);
 
-  // The outline of a trunk or an arm: at even steps along a line through it the middle and how far
-  // off it the skin lies in each direction round the line.
+  // The outline of a trunk, an arm or a leg as cloth stretched round it has it, without hollows: at
+  // even steps along a line through it the middle and how far off it the outline lies in each
+  // direction round the line.
   struct Outline {
     static constexpr std::size_t kSides = 24;
     struct Ring {
@@ -242,10 +255,15 @@ class BodyField {
     static float radius(const Ring& ring, float x, float y);
     static float size(const Ring& ring);
   };
-  // The trunk, the left arm and the right one. Empty where the body has none.
-  static std::array<Outline, 3> outlines_of(const Skin& body, const std::vector<Joint>& joints);
-  static void take_in(const Outline& his, const Outline& hers, const std::array<float, 3>& point,
-                      float share, std::array<float, 3>& place);
+  // The trunk with both legs, the left arm, the right one, the left leg and the right one. Empty
+  // where the body has none.
+  static constexpr std::size_t kParts = 5;
+  static std::array<Outline, kParts> outlines_of(const Skin& body,
+                                                 const std::vector<Joint>& joints);
+  void take_in(std::size_t part, const std::array<float, 3>& point, float share,
+               std::array<float, 3>& place) const;
+  // What stood `off` him where the two outlines have these sizes, on her.
+  float drawn_in(float off, float his_size, float her_size) const;
 
   Cell cell_of(const std::array<float, 3>& point) const;
 
@@ -266,16 +284,18 @@ class BodyField {
   std::vector<Joint> her_joints_;
   Neck his_neck_;
   Neck her_neck_;
-  std::array<Outline, 3> his_outlines_;
-  std::array<Outline, 3> her_outlines_;
+  std::array<Outline, kParts> his_outlines_;
+  std::array<Outline, kParts> her_outlines_;
   // How far along each of his clothes begin to go with it, do so whole, and no more.
   struct Reach {
     float begins = 0.0f;
     float whole = 0.0f;
     float whole_to = 0.0f;
     float ends = 0.0f;
+
+    float share(float along) const;
   };
-  std::array<Reach, 3> reaches_;
+  std::array<Reach, kParts> reaches_;
   // The way each of his vertices goes with her joints, and the same thinned out.
   std::vector<std::array<float, 3>> carried_;
   std::vector<std::array<float, 3>> patch_points_;
@@ -284,8 +304,8 @@ class BodyField {
 
 // How a piece is worn: a hood, a collar or a helmet goes with the surface it lies on, stays over
 // other clothes and takes the size of the head in it, a shoe with the size of the foot in it. Hose
-// go with the leg to its end.
-enum class Worn { Clothes, Hood, Shoe };
+// and the shaft of a boot go round each leg for itself, other clothes round both.
+enum class Worn { Clothes, Hood, Shoe, Hose };
 
 // The piece's positions on her body at rest: `piece` read from its .skin, `carried` from carry()
 // for its joints. Empty when the piece has no mesh.
