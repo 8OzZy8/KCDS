@@ -10,7 +10,10 @@ namespace kcds::runtime::appearance::shape {
 namespace {
 
 constexpr const char* kShapePrefix = "#kcds_shape_";
-constexpr const char* kFittedPrefixes[] = {"kcds_female_", "kcds_male_"};
+// What the names of fitted files begin with (refit/worn_pieces.cpp), the longer ones first.
+constexpr const char* kFittedPrefixes[] = {"kcds_female_cloth_",     "kcds_male_cloth_",
+                                           "kcds_female_simulated_", "kcds_male_simulated_",
+                                           "kcds_female_",           "kcds_male_"};
 
 // Whether all a file tells is how joints swing, which no skin needs shapes for.
 bool only_swings(const ShapeFile& file) {

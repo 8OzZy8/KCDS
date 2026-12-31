@@ -13,13 +13,14 @@
 // On a body of the other gender a piece is put on as a copy of its own (the component's clone,
 // vtable slot 1) whose body-part skins and cloths are copies of the originals' elements with a
 // model of their own beside the original file: kcds_female_<name>.skin on a woman and
-// kcds_male_<name>.skin on a man, the original moved onto that body. Those files are written once
-// as small packs in %TEMP%\kcds-characters\refit (kept for the next start) and mounted as the
-// female skeleton's pack is. A copy of a woman's skirt for a man also hides the waist of the hose
-// under it, as his own tunics do: the groups of body and clothing vertices a component hides are a
-// std::set of shared_ptr at + 40, each group with its name at + 8. The copies are kept for the rest
-// of the game; the gender the piece was made for still wears the piece itself. Any piece whose skin
-// cannot be read or fitted stays as it is.
+// kcds_male_<name>.skin on a man, the original moved onto that body (with cloth_ or simulated_
+// before the name for the two meshes of a cloth, as a piece can wear one model both ways). Those
+// files are written once as small packs in %TEMP%\kcds-characters\refit (kept for the next start)
+// and mounted as the female skeleton's pack is. A copy of a woman's skirt for a man also hides the
+// waist of the hose under it, as his own tunics do: the groups of body and clothing vertices a
+// component hides are a std::set of shared_ptr at + 40, each group with its name at + 8. The copies
+// are kept for the rest of the game; the gender the piece was made for still wears the piece
+// itself. Any piece whose skin cannot be read or fitted stays as it is.
 //
 // Her body is one element on the torso, hands and feet with it, where his is one for each part. A
 // piece on the torso takes its place unless the element says so (KeepBodyLayer), as those of her

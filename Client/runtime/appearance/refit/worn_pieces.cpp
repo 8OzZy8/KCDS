@@ -97,7 +97,7 @@ constexpr char kFemaleHead[] = "Objects/characters/humans/female/head/f_head_000
 constexpr char kMaleSkeleton[] = "Objects/characters/humans/male/skeleton/male.chr";
 constexpr char kFemaleSkeleton[] = "Objects/characters/humans/female/skeleton/female.chr";
 // A new fitting gives the cached files a new name.
-constexpr char kFitVersion[] = "18";
+constexpr char kFitVersion[] = "19";
 
 // ICryPak by byte offset in its vtable: FOpen, FReadRaw, FGetSize, FClose, OpenPacks.
 constexpr std::size_t kPakOpen = 288;
@@ -374,11 +374,17 @@ bool copy_element(const std::uint8_t* original, bool cloth, const FittedNames& n
   return true;
 }
 
-// The name of the fitted file of `model` beside it.
-std::string fitted_name(const Direction& direction, const std::string& model) {
+// A piece can wear one model twice, on its own and drawn over simulated cloth, and the two are
+// fitted differently: each has a file of its own (named in shape/shape_layers.cpp too).
+constexpr char kPlain[] = "";
+constexpr char kCloth[] = "cloth_";
+constexpr char kSimulated[] = "simulated_";
+
+// The name of the file of `model` fitted for a use, beside it.
+std::string fitted_name(const Direction& direction, const char* use, const std::string& model) {
   const std::size_t slash = model.find_last_of("/\\");
   const std::size_t name = slash == std::string::npos ? 0 : slash + 1;
-  return model.substr(0, name) + direction.prefix + model.substr(name);
+  return model.substr(0, name) + direction.prefix + use + model.substr(name);
 }
 
 // Her body is one element on the torso, hands and feet with it, and a man's piece there takes its
@@ -411,11 +417,11 @@ bool fit_element(Direction& direction, const std::string& file_path, const std::
   const std::string folder = kCharacters + file_path;
   const std::string simulation =
       cloth && element[kSimulationSet] ? text_of(element, kSimulation) : "";
-  names.model = fitted_name(direction, model);
+  names.model = fitted_name(direction, simulation.empty() ? kPlain : kCloth, model);
   const std::string drawn = folder + names.model;
   std::string moved;
   if (!simulation.empty()) {
-    names.simulation = fitted_name(direction, simulation);
+    names.simulation = fitted_name(direction, kSimulated, simulation);
     moved = folder + names.simulation;
   }
   // The two meshes of a cloth are made together: the joints of the drawn one follow the other.
