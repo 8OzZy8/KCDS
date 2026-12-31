@@ -177,7 +177,7 @@ std::vector<std::uint8_t> fit_piece(const std::vector<std::uint8_t>& bytes,
       widen(shares, options.skirt_room, moved);
     }
   }
-  std::vector<std::optional<Vec3>> hung(skin.joints.size());
+  std::vector<std::optional<JointMove>> hung(skin.joints.size());
   if (!options.is_simulated && options.worn == Worn::Clothes && !moved.empty()) {
     hung = hang(skin, carried, field, options.hanging_room, moved);
   }
@@ -189,29 +189,29 @@ std::vector<std::uint8_t> fit_piece(const std::vector<std::uint8_t>& bytes,
     simulated.before = points_of(skin.positions);
     simulated.after = points_of(moved);
   }
-  std::vector<Vec3> shifts(skin.joints.size(), Vec3{});
+  std::vector<JointMove> moves(skin.joints.size());
   const std::vector<bool> on_head = joints_of_head(skin.joints);
   for (std::size_t index = 0; index < skin.joints.size(); ++index) {
     if (hung[index]) {
-      shifts[index] = *hung[index];
+      moves[index] = *hung[index];
     } else if (!carried.hers[index]) {
       const Matrix34& bind = skin.joints[index].bind;
       const Vec3 place = {bind[3], bind[7], bind[11]};
       Vec3 at_her_head;
       if (const auto driven = driven_shift(place, simulated)) {
-        shifts[index] = *driven;
+        moves[index].shift = *driven;
       } else if (options.worn == Worn::Hood && on_head[index] &&
                  field.on_her_head(place, at_her_head)) {
         // A visor turns about its joint, which goes with the helmet.
         for (std::size_t axis = 0; axis < 3; ++axis) {
-          shifts[index][axis] = at_her_head[axis] - place[axis];
+          moves[index].shift[axis] = at_her_head[axis] - place[axis];
         }
       } else {
-        shifts[index] = shift_beside(place, field);
+        moves[index].shift = shift_beside(place, field);
       }
     }
   }
-  move_joints(fitted, shifts);
+  move_joints(fitted, moves);
   return fitted;
 }
 

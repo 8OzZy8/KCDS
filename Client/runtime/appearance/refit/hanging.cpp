@@ -23,6 +23,10 @@ constexpr float kAgainst = 0.02f;
 // It never leans out more than this for each metre down: a few vertices at much the same height
 // would tell a lean without meaning.
 constexpr float kMostLean = 0.5f;
+// The axis of a joint, a column of its bind pose, that the weight of the thing turns down.
+constexpr std::size_t kSwingsBy = 0;
+// An axis that points down less than this is not the one the thing hangs along.
+constexpr float kFarthest = 0.5f;
 constexpr int kRounds = 3;
 constexpr std::size_t kFewest = 3;
 
@@ -71,6 +75,20 @@ std::vector<std::optional<std::size_t>> things_of(const std::vector<Joint>& join
     }
   }
   return things;
+}
+
+// The least turn that brings the axis a joint swings by to the vertical.
+std::array<float, 9> upright(const Matrix34& bind) {
+  const Vec3 axis = {bind[kSwingsBy], bind[4 + kSwingsBy], bind[8 + kSwingsBy]};
+  const float cosine = -axis[2];
+  if (cosine <= kFarthest) {
+    return JointMove{}.turn;
+  }
+  // About the horizontal line across the axis (Rodrigues).
+  const float x = -axis[1];
+  const float y = axis[0];
+  const float k = 1.0f / (1.0f + cosine);
+  return {cosine + x * x * k, x * y * k, y, x * y * k, cosine + y * y * k, -x, -y, x, cosine};
 }
 
 // How much of a vertex hangs on the thing, 0 to 1.
@@ -156,10 +174,10 @@ void lean_out(const std::vector<Vec3>& points, const BodyField& field, float roo
 
 }  // namespace
 
-std::vector<std::optional<std::array<float, 3>>> hang(const SkinFile& piece, const Carried& carried,
-                                                      const BodyField& field, float room,
-                                                      std::vector<float>& places) {
-  std::vector<std::optional<Vec3>> shifts(piece.joints.size());
+std::vector<std::optional<JointMove>> hang(const SkinFile& piece, const Carried& carried,
+                                           const BodyField& field, float room,
+                                           std::vector<float>& places) {
+  std::vector<std::optional<JointMove>> moves(piece.joints.size());
   const std::vector<std::optional<std::size_t>> things = things_of(piece.joints, carried);
   const std::size_t count = places.size() / 3;
   // A vertex two things share goes with each of them by its share.
@@ -203,11 +221,11 @@ std::vector<std::optional<std::array<float, 3>>> hang(const SkinFile& piece, con
     for (std::size_t joint = 0; joint < things.size(); ++joint) {
       if (things[joint] == thing) {
         const Matrix34& bind = piece.joints[joint].bind;
-        shifts[joint] = way.of({bind[3], bind[7], bind[11]});
+        moves[joint] = {way.of({bind[3], bind[7], bind[11]}), upright(bind)};
       }
     }
   }
-  return shifts;
+  return moves;
 }
 
 }  // namespace kcds::runtime::appearance::refit

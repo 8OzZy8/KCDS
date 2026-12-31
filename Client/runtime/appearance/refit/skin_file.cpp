@@ -261,29 +261,44 @@ std::vector<std::uint8_t> with_positions(const std::vector<std::uint8_t>& bytes,
   return copy;
 }
 
-void move_joints(std::vector<std::uint8_t>& bytes,
-                 const std::vector<std::array<float, 3>>& shifts) {
+void move_joints(std::vector<std::uint8_t>& bytes, const std::vector<JointMove>& moves) {
   std::vector<Chunk> chunks;
   if (!read_chunks(bytes, chunks)) {
     return;
   }
   for (const Chunk& chunk : chunks) {
-    if (chunk.type != kCompiledBones || chunk.size < kBonesHead + shifts.size() * kBoneSize) {
+    if (chunk.type != kCompiledBones || chunk.size < kBonesHead + moves.size() * kBoneSize) {
       continue;
     }
-    for (std::size_t index = 0; index < shifts.size(); ++index) {
+    for (std::size_t index = 0; index < moves.size(); ++index) {
       const std::size_t record = chunk.offset + kBonesHead + index * kBoneSize;
-      auto bind = value_at<Matrix34>(bytes, record + kBoneBind);
-      auto inverse = value_at<Matrix34>(bytes, record + kBoneInverse);
-      const std::array<float, 3>& shift = shifts[index];
-      for (std::size_t axis = 0; axis < 3; ++axis) {
-        const float* row = &inverse[axis * 4];
-        const float back = row[0] * shift[0] + row[1] * shift[1] + row[2] * shift[2];
-        inverse[axis * 4 + 3] -= back;
-        bind[axis * 4 + 3] += shift[axis];
+      const auto bind = value_at<Matrix34>(bytes, record + kBoneBind);
+      const auto inverse = value_at<Matrix34>(bytes, record + kBoneInverse);
+      const std::array<float, 9>& turn = moves[index].turn;
+      Matrix34 moved = bind;
+      Matrix34 back = inverse;
+      for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+          moved[row * 4 + column] = 0.0f;
+          back[row * 4 + column] = 0.0f;
+          for (std::size_t k = 0; k < 3; ++k) {
+            moved[row * 4 + column] += turn[row * 3 + k] * bind[k * 4 + column];
+            // A turn's inverse has its rows for columns.
+            back[row * 4 + column] += inverse[row * 4 + k] * turn[column * 3 + k];
+          }
+        }
+        moved[row * 4 + 3] = bind[row * 4 + 3] + moves[index].shift[row];
       }
-      std::memcpy(&bytes[record + kBoneBind], bind.data(), sizeof(bind));
-      std::memcpy(&bytes[record + kBoneInverse], inverse.data(), sizeof(inverse));
+      for (std::size_t row = 0; row < 3; ++row) {
+        // The inverse had the old place at its middle and gets the new one there.
+        float middle = inverse[row * 4 + 3];
+        for (std::size_t k = 0; k < 3; ++k) {
+          middle += inverse[row * 4 + k] * bind[k * 4 + 3] - back[row * 4 + k] * moved[k * 4 + 3];
+        }
+        back[row * 4 + 3] = middle;
+      }
+      std::memcpy(&bytes[record + kBoneBind], moved.data(), sizeof(moved));
+      std::memcpy(&bytes[record + kBoneInverse], back.data(), sizeof(back));
     }
     return;
   }

@@ -4,6 +4,10 @@
 // moves whole: it keeps off her what it kept off him, and leans out with the skirt from its joint
 // down.
 //
+// Its weight turns the axis of its joint to the vertical. On him the axis leans outward and his
+// hips hold the thing off his skirt; the female skeleton has no such shape for it. So on her the
+// axis is vertical at rest, and the thing hangs where it was fitted.
+//
 // Plain data, no game calls: any thread.
 #pragma once
 
@@ -17,10 +21,10 @@
 namespace kcds::runtime::appearance::refit {
 
 // Moves what hangs from the belt of `piece`, whose vertices were fitted to `places`. `room`: how
-// much wider than on him the skirts are drawn on her, metres. Gives the shift of each joint that
+// much wider than on him the skirts are drawn on her, metres. Gives the move of each joint that
 // holds such a thing, nothing for the others.
-std::vector<std::optional<std::array<float, 3>>> hang(const SkinFile& piece, const Carried& carried,
-                                                      const BodyField& field, float room,
-                                                      std::vector<float>& places);
+std::vector<std::optional<JointMove>> hang(const SkinFile& piece, const Carried& carried,
+                                           const BodyField& field, float room,
+                                           std::vector<float>& places);
 
 }  // namespace kcds::runtime::appearance::refit

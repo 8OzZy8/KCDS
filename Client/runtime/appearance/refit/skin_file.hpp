@@ -78,8 +78,14 @@ bool read_skin(const std::vector<std::uint8_t>& bytes, SkinFile& skin);
 std::vector<std::uint8_t> with_positions(const std::vector<std::uint8_t>& bytes,
                                          const SkinFile& skin, const std::vector<float>& positions);
 
-// Moves the bind poses of the file's joints, each by its entry of `shifts` (metres in the model's
-// space), without turning them.
-void move_joints(std::vector<std::uint8_t>& bytes, const std::vector<std::array<float, 3>>& shifts);
+// How the bind pose of a joint changes, in the model's space.
+struct JointMove {
+  std::array<float, 3> shift{};
+  // Turns the joint where it is, a 3x3 row-major matrix.
+  std::array<float, 9> turn = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+};
+
+// Moves the bind poses of the file's joints, each by its entry of `moves`.
+void move_joints(std::vector<std::uint8_t>& bytes, const std::vector<JointMove>& moves);
 
 }  // namespace kcds::runtime::appearance::refit

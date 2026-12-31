@@ -559,8 +559,8 @@ KCD2S_TEST(refit, a_pouch_keeps_its_size_and_hangs_outside_her_wider_hips) {
   piece.positions.clear();
   piece.influences.clear();
   piece.joints.push_back({"pouch_01", 0, kIdentity});
-  piece.joints.back().bind[3] = 0.13f;
-  piece.joints.back().bind[11] = 0.34f;
+  // Its axis points down and, by 0.6 to 0.8, out.
+  piece.joints.back().bind = {0.6f, 0.8f, 0, 0.13f, 0, 0, 1, 0, -0.8f, 0.6f, 0, 0.34f};
   piece.joints.push_back({"pouch_02_end", 2, piece.joints.back().bind});
   const auto add = [&](float x, float y, float z, std::uint16_t joint) {
     piece.positions.insert(piece.positions.end(), {x, y, z});
@@ -587,7 +587,12 @@ KCD2S_TEST(refit, a_pouch_keeps_its_size_and_hangs_outside_her_wider_hips) {
     KCD2S_CHECK(inner[0] > 0.15f - 0.002f && inner[0] < 0.178f);
   }
   KCD2S_CHECK(places[(10 * 6 + 2) * 3] > 0.168f);
-  KCD2S_CHECK((*shifts[2])[0] > 0.028f && (*shifts[2])[0] < 0.04f);
+  KCD2S_CHECK(shifts[2]->shift[0] > 0.028f && shifts[2]->shift[0] < 0.04f);
+  // Turned upright, so that its weight does not swing it to her.
+  const std::array<float, 9>& turn = shifts[2]->turn;
+  KCD2S_CHECK(std::fabs(turn[0] * 0.6f - turn[2] * 0.8f) < 1e-5f);
+  KCD2S_CHECK(std::fabs(turn[3] * 0.6f - turn[5] * 0.8f) < 1e-5f);
+  KCD2S_CHECK(std::fabs(turn[6] * 0.6f - turn[8] * 0.8f + 1.0f) < 1e-5f);
 }
 
 KCD2S_TEST(refit, a_vertex_of_two_pouches_does_not_depend_on_their_order) {
@@ -884,4 +889,32 @@ KCD2S_TEST(refit, the_joints_of_a_raised_hoods_cloth_go_with_its_simulated_verti
   KCD2S_CHECK(read_skin(fit_piece(bytes, hers.joints, field, options, simulated), hood));
   KCD2S_CHECK(std::fabs(hood.joints[1].bind[3] - 0.03f) < 1e-5f);
   KCD2S_CHECK(std::fabs(hood.joints[1].bind[11] - 1.5f) < 1e-5f);
+}
+
+KCD2S_TEST(refit, a_turned_joint_keeps_its_inverse) {
+  std::vector<std::uint8_t> bytes = small_skin();
+  const std::size_t record = 16 + 3 * 16 + 32 + 584;
+  const Matrix34 bind = {0, -1, 0, 0.1f, 1, 0, 0, 0.2f, 0, 0, 1, 1.5f};
+  const Matrix34 inverse = {0, 1, 0, -0.2f, -1, 0, 0, 0.1f, 0, 0, 1, -1.5f};
+  std::memcpy(&bytes[record + 264], bind.data(), sizeof(bind));
+  std::memcpy(&bytes[record + 216], inverse.data(), sizeof(inverse));
+  std::vector<JointMove> moves(2);
+  moves[1].shift = {0.3f, 0.0f, -0.1f};
+  moves[1].turn = {0.8f, 0, 0.6f, 0, 1, 0, -0.6f, 0, 0.8f};
+  move_joints(bytes, moves);
+  Matrix34 moved{};
+  Matrix34 back{};
+  std::memcpy(moved.data(), &bytes[record + 264], sizeof(moved));
+  std::memcpy(back.data(), &bytes[record + 216], sizeof(back));
+  KCD2S_CHECK(std::fabs(moved[3] - 0.4f) < 1e-6f && std::fabs(moved[11] - 1.4f) < 1e-6f);
+  KCD2S_CHECK(std::fabs(moved[1] + 0.8f) < 1e-6f && std::fabs(moved[9] - 0.6f) < 1e-6f);
+  for (std::size_t row = 0; row < 3; ++row) {
+    for (std::size_t column = 0; column < 4; ++column) {
+      float sum = column == 3 ? back[row * 4 + 3] : 0.0f;
+      for (std::size_t k = 0; k < 3; ++k) {
+        sum += back[row * 4 + k] * moved[k * 4 + column];
+      }
+      KCD2S_CHECK(std::fabs(sum - (row == column ? 1.0f : 0.0f)) < 1e-5f);
+    }
+  }
 }
