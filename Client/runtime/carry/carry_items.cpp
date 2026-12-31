@@ -91,6 +91,8 @@ std::unordered_map<std::uint32_t, Shown> shown;
 struct Leftover {
   std::uint32_t player = 0;
   std::uint64_t item = 0;
+  // Its look and body are gone already: the server's stack lies in its place (stack_laid).
+  bool hidden = false;
 };
 constexpr std::uint32_t kLocal = 0xFFFFFFFFu;
 // A carry action lets go of its item within seconds; more than this many waiting means something
@@ -517,6 +519,28 @@ void take_over(void* actor, void* item) {
   }
   if (log_line) {
     log_line("CARRY the local carry holds an item that was to go: kept until the carry is over");
+  }
+}
+
+void stack_laid(const Guid& item_class) {
+  if (!installed || !natives.hide) {
+    return;
+  }
+  for (Leftover& leftover : leftovers) {
+    void* item = item_of(leftover.item);
+    void* class_object = item ? at<void*>(item, kItemClass) : nullptr;
+    const bool same_class =
+        class_object && std::memcmp(static_cast<const std::uint8_t*>(class_object) + kClassGuid,
+                                    item_class.data(), item_class.size()) == 0;
+    if (!hides_for_stack(leftover.player == kLocal, leftover.hidden, same_class)) {
+      continue;
+    }
+    natives.hide(item);
+    leftover.hidden = true;
+    if (log_line) {
+      log_line("CARRY kept item hidden: the server's stack lies in its place");
+    }
+    return;
   }
 }
 

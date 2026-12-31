@@ -13,6 +13,7 @@
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
 #include "../ground/ground_items.hpp"
+#include "../props/prop_entity.hpp"
 #include "../ranged/shots.hpp"
 #include "drawn_weapons.hpp"
 #include "weapon_set.hpp"
@@ -133,6 +134,10 @@ void install_weapons() {
   carry.take_away = &kcds::runtime::ground::take_away;
   carry.lies_in_world = &kcds::runtime::ground::lies_in_world;
   carry.item_position = &carried_item_position;
+  carry.hide = [](void* item) {
+    namespace prop = kcds::runtime::props::entity;
+    prop::hide(prop::by_id(kcds::runtime::ground::entity_of(item)), true);
+  };
   carry.report_put_down = &report_carry_put_down;
   log("CARRY %s", kcds::runtime::carry::install(carry, log) ? "installed" : "unavailable");
 }

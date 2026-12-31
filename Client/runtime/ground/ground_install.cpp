@@ -120,6 +120,7 @@ void install_ground(const kcds::runtime::book::Natives& natives) {
   ground.carry_take_over = [](void* item) {
     kcds::runtime::carry::take_over(local_combat_actor.load(), item);
   };
+  ground.carry_stack_laid = &kcds::runtime::carry::stack_laid;
   ground.hide_entity = [](std::uint32_t id, bool hidden) {
     kcds::runtime::props::entity::hide(kcds::runtime::props::entity::by_id(id), hidden);
   };

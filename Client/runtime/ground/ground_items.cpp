@@ -659,6 +659,9 @@ void sync(const std::vector<Seen>& seen) {
     // One not at rest falls as the game's drop lets it (the same push on every client).
     laying.push = !stack.resting && !stack.stack.pinned;
     laying.push_seed = stack.id * 2654435761u;
+    if (!moved && natives.carry_stack_laid) {
+      natives.carry_stack_laid(laying.item);
+    }
     void* item = lay(laying);
     if (item) {
       laid[stack.id] = at<std::uint64_t>(item, kItemHandle);
