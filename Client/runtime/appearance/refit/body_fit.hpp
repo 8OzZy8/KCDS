@@ -23,7 +23,9 @@
 // not with the joints of the spine inside. A helmet or a cap is nearly rigid, so what her head
 // holds goes with the size of the whole head, and the mail below it as a collar does. Her neck is
 // shorter and thinner than his and her joints there lie farther apart: what goes round it takes its
-// size, so that a collar leaves as much of it bare as on him. Last, what
+// size, so that a collar leaves as much of it bare as on him. Round her slimmer trunk a coat that
+// stood off as many centimetres as on him would look wide, so it stands off by the size of the
+// trunk. Last, what
 // came to lie inside her skin or barely off it is brought out, layers in the order they had on him.
 #pragma once
 
@@ -47,7 +49,8 @@ Carried carry(const std::vector<Joint>& piece_joints, const std::vector<Joint>& 
 // Fingers lie so close that the skin or cloth nearest to a point is often the next one's, so each
 // vertex knows its own: 1 to 5 on the left hand, 6 to 10 on the right. `hand`: the share of its
 // weights on the joints of a hand. `foot`: the same for a foot, the left one (0) or the right (1).
-// `head`: the same for the head and what hangs on it, as a visor does.
+// `head`: the same for the head and what hangs on it, as a visor does. `arm`: the same for an arm
+// from the shoulder's joint on, its hand too.
 constexpr int kNoFinger = 0;
 struct Hold {
   int finger = kNoFinger;
@@ -55,6 +58,7 @@ struct Hold {
   int side = 0;
   float foot = 0.0f;
   float head = 0.0f;
+  float arm = 0.0f;
 };
 std::vector<Hold> holds_of(const SkinFile& skin);
 
@@ -134,6 +138,11 @@ class BodyField {
   bool on_her_neck(const std::array<float, 3>& point, bool over_clothes,
                    std::array<float, 3>& place, float& share) const;
 
+  // Takes what lay at `point` round his trunk and lies at `place` round hers in, until it stands
+  // off her as far as it did off him in the size of the two trunks. Never outwards. It acts from
+  // the chest to the hips and fades to the shoulders and the thighs.
+  void take_in(const std::array<float, 3>& point, std::array<float, 3>& place) const;
+
   // As off_him() and off_her(), for the skin of the heads.
   bool off_his_head(const std::array<float, 3>& point, float& off,
                     std::array<float, 3>& normal) const;
@@ -212,6 +221,24 @@ class BodyField {
   };
   static Neck neck_of(const Skin& body, const Skin& head, const std::vector<Joint>& joints);
 
+  // The outline of a trunk without its arms: at even heights from `low` up the middle and how far
+  // off it the skin lies in each direction.
+  struct Trunk {
+    static constexpr std::size_t kSides = 24;
+    struct Ring {
+      float middle = 0.0f;
+      std::array<float, kSides> radii{};
+    };
+    float low = 0.0f;
+    std::vector<Ring> rings;
+
+    // The outline at a height, by how far round a point is, and its mean.
+    Ring at(float height) const;
+    static float radius(const Ring& ring, float x, float y);
+    static float size(const Ring& ring);
+  };
+  static Trunk trunk_of(const Skin& body, const std::vector<Joint>& joints);
+
   Cell cell_of(const std::array<float, 3>& point) const;
 
   FieldSettings settings_;
@@ -231,6 +258,15 @@ class BodyField {
   std::vector<Joint> her_joints_;
   Neck his_neck_;
   Neck her_neck_;
+  Trunk his_trunk_;
+  Trunk her_trunk_;
+  // The heights on him from which clothes go with the trunk whole, and where they stop to.
+  struct {
+    float bottom = 0.0f;
+    float hips = 0.0f;
+    float chest = 0.0f;
+    float shoulders = 0.0f;
+  } reach_;
   // The way each of his vertices goes with her joints, and the same thinned out.
   std::vector<std::array<float, 3>> carried_;
   std::vector<std::array<float, 3>> patch_points_;

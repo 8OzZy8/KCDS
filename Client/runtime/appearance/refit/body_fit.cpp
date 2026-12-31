@@ -128,6 +128,31 @@ constexpr float kRoundHood = 3.0f;
 constexpr float kOffHood = 4.5f;
 constexpr float kHoodWhole = 0.05f;
 constexpr float kHoodLeft = 0.13f;
+// The rings of a trunk: how far apart, how far up and down the skin of one is looked for, and over
+// how many rings on each side they are evened out. Cloth does not follow every hollow either.
+constexpr float kTrunkStep = 0.01f;
+constexpr float kTrunkSlice = 0.015f;
+constexpr int kTrunkEven = 4;
+constexpr float kWholeTurn = 6.2831853f;
+// How far below the hips clothes stop to go with the trunk (metres).
+constexpr float kBelowHips = 0.15f;
+
+// From 0 at `none` to 1 at `whole`, even at both ends.
+float fading(float at, float none, float whole) {
+  const float part = std::clamp((at - none) / (whole - none), 0.0f, 1.0f);
+  return part * part * (3.0f - 2.0f * part);
+}
+
+// The height of a joint; false when there is none of that name.
+bool height_of(const std::vector<Joint>& joints, const char* name, float& height) {
+  for (const Joint& joint : joints) {
+    if (joint.name == name) {
+      height = joint.bind[11];
+      return true;
+    }
+  }
+  return false;
+}
 
 template <class Cell>
 Cell skin_cell(const Vec3& point) {
@@ -191,6 +216,7 @@ Matrix34 blended(const Influence& influence, const std::vector<Matrix34>& carrie
 }
 
 constexpr const char* kHands[] = {"LeftHand", "RightHand"};
+constexpr const char* kArms[] = {"LeftArm", "LeftForeArm", "RightArm", "RightForeArm"};
 constexpr const char* kFeet[] = {"LeftFoot", "RightFoot"};
 constexpr const char* kToes[] = {"LeftToeBase", "RightToeBase"};
 constexpr const char* kHead = "Head";
@@ -243,6 +269,10 @@ std::vector<Hold> holds_of(const SkinFile& skin) {
   const std::vector<bool> on_head = joints_of_head(skin.joints);
   for (std::size_t index = 0; index < joints.size(); ++index) {
     joints[index].head = on_head[index] ? 1.0f : 0.0f;
+    const bool arm = std::any_of(std::begin(kArms), std::end(kArms), [&](const char* name) {
+      return skin.joints[index].name.rfind(name, 0) == 0;
+    });
+    joints[index].arm = arm ? 1.0f : joints[index].hand;
   }
   std::vector<Hold> holds(skin.positions.size() / 3);
   for (std::size_t vertex = 0; vertex < std::min(holds.size(), skin.influences.size()); ++vertex) {
@@ -259,6 +289,7 @@ std::vector<Hold> holds_of(const SkinFile& skin) {
       holds[vertex].hand += weight * joint.hand;
       holds[vertex].foot += weight * joint.foot;
       holds[vertex].head += weight * joint.head;
+      holds[vertex].arm += weight * joint.arm;
       if (weight > heaviest) {
         heaviest = weight;
         holds[vertex].finger = joint.finger;
@@ -269,6 +300,7 @@ std::vector<Hold> holds_of(const SkinFile& skin) {
       holds[vertex].hand /= total;
       holds[vertex].foot /= total;
       holds[vertex].head /= total;
+      holds[vertex].arm /= total;
     }
   }
   return holds;
@@ -425,6 +457,17 @@ bool BodyField::build(const SkinFile& male_body, const std::vector<Joint>& her_j
       moves_[vertex] = {normal[0] * best_along, normal[1] * best_along, normal[2] * best_along};
       found[vertex] = true;
     }
+  }
+  his_trunk_ = trunk_of(his_, his_joints_);
+  her_trunk_ = trunk_of(hers_, her_joints_);
+  float chest = 0.0f;
+  float hips = 0.0f;
+  float shoulders = 0.0f;
+  if (height_of(his_joints_, "Hips", hips) && height_of(his_joints_, "Spine3", chest) &&
+      height_of(his_joints_, "LeftArm", shoulders)) {
+    reach_ = {hips - kBelowHips, hips, chest, shoulders};
+  } else {
+    his_trunk_ = {};
   }
   if (std::none_of(found.begin(), found.end(), [](bool value) { return value; })) {
     points_.clear();
@@ -743,7 +786,6 @@ BodyField::Neck BodyField::neck_of(const Skin& body, const Skin& head,
       }
     }
   }
-  constexpr float kTurn = 6.2831853f;
   for (float height = lower->bind[11]; height < upper->bind[11]; height += kNeckStep) {
     Vec3 middle = {upper->bind[3], (lower->bind[7] + upper->bind[7]) / 2, height};
     float radius = 0.0f;
@@ -757,7 +799,7 @@ BodyField::Neck BodyField::neck_of(const Skin& body, const Skin& head,
         const float y = point[1] - middle[1];
         const float distance = std::hypot(x, y);
         if (std::fabs(point[2] - height) < kNeckSlice && distance < kWidestNeck) {
-          const float turn = std::atan2(x, y) / kTurn + 1.0f;
+          const float turn = std::atan2(x, y) / kWholeTurn + 1.0f;
           const auto side = std::size_t(turn * float(kNeckSides) + 0.5f) % kNeckSides;
           off[side] = std::max(off[side], distance);
         }
@@ -772,7 +814,7 @@ BodyField::Neck BodyField::neck_of(const Skin& body, const Skin& head,
       const float most = sorted[kNeckSides / 2] * 1.25f;
       radius = 0.0f;
       for (std::size_t side = 0; side < kNeckSides; ++side) {
-        const float turn = kTurn * float(side) / float(kNeckSides);
+        const float turn = kWholeTurn * float(side) / float(kNeckSides);
         const float pull = 2.0f * std::min(off[side], most) / float(kNeckSides);
         radius += off[side] / float(kNeckSides);
         middle[0] += std::sin(turn) * pull;
@@ -790,26 +832,138 @@ bool BodyField::on_her_neck(const Vec3& point, bool over_clothes, Vec3& place, f
   if (!his_neck_.found || !her_neck_.found) {
     return false;
   }
-  const auto even = [](float value) {
-    const float part = std::clamp(value, 0.0f, 1.0f);
-    return part * part * (3.0f - 2.0f * part);
-  };
   const Vec3 from = minus(point, his_neck_.middle);
   const float below = -from[2];
   const float aside = std::hypot(from[0], from[1]) / his_neck_.radius;
-  const auto fading = [&](float at, float whole, float left) {
-    return even((left - at) / (left - whole));
-  };
-  share = over_clothes ? fading(below, kHoodWhole, kHoodLeft) * fading(aside, kRoundHood, kOffHood)
-                       : fading(below, kNeckWhole, kNeckLeft) * fading(aside, kRoundNeck, kOffNeck);
+  share = over_clothes ? fading(below, kHoodLeft, kHoodWhole) * fading(aside, kOffHood, kRoundHood)
+                       : fading(below, kNeckLeft, kNeckWhole) * fading(aside, kOffNeck, kRoundNeck);
   if (share <= 0.0f) {
     return false;
   }
   const float size = her_neck_.radius / his_neck_.radius;
   const float by =
-      over_clothes ? size : 1.0f - (1.0f - size) * fading(below, kNeckWhole, kNeckEnds);
+      over_clothes ? size : 1.0f - (1.0f - size) * fading(below, kNeckEnds, kNeckWhole);
   place = plus(her_neck_.middle, from, by);
   return true;
+}
+
+BodyField::Trunk BodyField::trunk_of(const Skin& body, const std::vector<Joint>& joints) {
+  float hips = 0.0f;
+  float shoulders = 0.0f;
+  Trunk trunk;
+  if (!height_of(joints, "Hips", hips) || !height_of(joints, "LeftArm", shoulders) ||
+      shoulders <= hips) {
+    return trunk;
+  }
+  trunk.low = hips - kBelowHips - kTrunkStep * float(kTrunkEven);
+  std::vector<Trunk::Ring> rings(std::size_t((shoulders - trunk.low) / kTrunkStep) + 1);
+  for (std::size_t index = 0; index < rings.size(); ++index) {
+    const float height = trunk.low + kTrunkStep * float(index);
+    std::vector<Vec3> skin;
+    float front = -std::numeric_limits<float>::max();
+    float back = std::numeric_limits<float>::max();
+    for (std::size_t vertex = 0; vertex < body.points.size(); ++vertex) {
+      const Vec3& point = body.points[vertex];
+      if (std::fabs(point[2] - height) < kTrunkSlice && body.holds[vertex].arm < 0.5f) {
+        skin.push_back(point);
+        front = std::max(front, point[1]);
+        back = std::min(back, point[1]);
+      }
+    }
+    if (skin.empty()) {
+      return {};
+    }
+    Trunk::Ring& ring = rings[index];
+    ring.middle = (front + back) / 2;
+    for (const Vec3& point : skin) {
+      const float x = point[0];
+      const float y = point[1] - ring.middle;
+      const float turn = std::atan2(x, y) / kWholeTurn + 1.0f;
+      const auto side = std::size_t(turn * float(Trunk::kSides) + 0.5f) % Trunk::kSides;
+      ring.radii[side] = std::max(ring.radii[side], std::hypot(x, y));
+    }
+    // A direction without a vertex lies between its neighbours.
+    const std::array<float, Trunk::kSides> seen = ring.radii;
+    for (std::size_t side = 0; side < Trunk::kSides; ++side) {
+      for (std::size_t away = 1; ring.radii[side] <= 0.0f && away < Trunk::kSides / 2; ++away) {
+        const float one = seen[(side + away) % Trunk::kSides];
+        const float other = seen[(side + Trunk::kSides - away) % Trunk::kSides];
+        ring.radii[side] = one > 0.0f && other > 0.0f ? (one + other) / 2 : std::max(one, other);
+      }
+    }
+  }
+  trunk.rings.resize(rings.size());
+  for (int index = 0; index < int(rings.size()); ++index) {
+    Trunk::Ring& even = trunk.rings[std::size_t(index)];
+    const int first = std::max(index - kTrunkEven, 0);
+    const int last = std::min(index + kTrunkEven, int(rings.size()) - 1);
+    const float by = 1.0f / float(last - first + 1);
+    for (int near = first; near <= last; ++near) {
+      const Trunk::Ring& ring = rings[std::size_t(near)];
+      even.middle += ring.middle * by;
+      for (std::size_t side = 0; side < Trunk::kSides; ++side) {
+        const float beside = ring.radii[(side + 1) % Trunk::kSides] +
+                             ring.radii[(side + Trunk::kSides - 1) % Trunk::kSides];
+        even.radii[side] += (ring.radii[side] / 2 + beside / 4) * by;
+      }
+    }
+  }
+  return trunk;
+}
+
+BodyField::Trunk::Ring BodyField::Trunk::at(float height) const {
+  const float place = std::clamp((height - low) / kTrunkStep, 0.0f, float(rings.size() - 1));
+  const std::size_t under = std::size_t(place);
+  const Ring& one = rings[under];
+  const Ring& other = rings[std::min(under + 1, rings.size() - 1)];
+  const float share = place - float(under);
+  Ring ring;
+  ring.middle = one.middle + (other.middle - one.middle) * share;
+  for (std::size_t side = 0; side < kSides; ++side) {
+    ring.radii[side] = one.radii[side] + (other.radii[side] - one.radii[side]) * share;
+  }
+  return ring;
+}
+
+float BodyField::Trunk::radius(const Ring& ring, float x, float y) {
+  const float turn = (std::atan2(x, y) / kWholeTurn + 1.0f) * float(kSides);
+  const float share = turn - std::floor(turn);
+  const std::size_t side = std::size_t(turn);
+  return ring.radii[side % kSides] * (1.0f - share) + ring.radii[(side + 1) % kSides] * share;
+}
+
+float BodyField::Trunk::size(const Ring& ring) {
+  float sum = 0.0f;
+  for (const float radius : ring.radii) {
+    sum += radius;
+  }
+  return sum / float(kSides);
+}
+
+void BodyField::take_in(const Vec3& point, Vec3& place) const {
+  if (his_trunk_.rings.empty() || her_trunk_.rings.empty()) {
+    return;
+  }
+  const float share = fading(point[2], reach_.bottom, reach_.hips) *
+                      fading(point[2], reach_.shoulders, reach_.chest);
+  if (share <= 0.0f) {
+    return;
+  }
+  const Trunk::Ring his = his_trunk_.at(point[2]);
+  const Trunk::Ring hers = her_trunk_.at(place[2]);
+  const float off = std::hypot(point[0], point[1] - his.middle) -
+                    Trunk::radius(his, point[0], point[1] - his.middle);
+  const float x = place[0];
+  const float y = place[1] - hers.middle;
+  const float now = std::hypot(x, y);
+  const float size = Trunk::size(hers) / Trunk::size(his);
+  const float wanted = Trunk::radius(hers, x, y) + std::max(off, 0.0f) * size;
+  if (now <= wanted) {
+    return;
+  }
+  const float by = 1.0f + (wanted / now - 1.0f) * share;
+  place[0] = x * by;
+  place[1] = hers.middle + y * by;
 }
 
 bool BodyField::on_her_head(const Vec3& point, Vec3& place) const {
@@ -1007,6 +1161,10 @@ std::vector<float> fit(const SkinFile& piece, const Carried& carried, const Body
     }
     const Vec3 on_her = plus(points[vertex], way, 1.0f);
     places[vertex] = plus(on_her, field.move_at(on_her, holds[vertex].finger), 1.0f);
+    Vec3 on_trunk = places[vertex];
+    field.take_in(points[vertex], on_trunk);
+    places[vertex] =
+        plus(places[vertex], minus(on_trunk, places[vertex]), 1.0f - holds[vertex].arm);
     Vec3 on_neck;
     float share = 0.0f;
     const bool at_neck = field.on_her_neck(points[vertex], worn == Worn::Hood, on_neck, share);

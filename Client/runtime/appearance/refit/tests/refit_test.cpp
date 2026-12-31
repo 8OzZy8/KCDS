@@ -984,6 +984,67 @@ KCD2S_TEST(refit, a_collar_takes_the_size_of_her_neck) {
   }
 }
 
+namespace {
+
+// A trunk with one arm beside it, as rings `off` metres off the skin.
+SkinFile trunk(float radius, float off) {
+  SkinFile skin;
+  const char* names[] = {"Hips", "Spine3", "LeftArm"};
+  const float heights[] = {1.0f, 1.3f, 1.45f};
+  for (int joint = 0; joint < 3; ++joint) {
+    Joint one;
+    one.name = names[joint];
+    one.parent = joint - 1;
+    one.bind = kIdentity;
+    one.bind[11] = heights[joint];
+    skin.joints.push_back(one);
+  }
+  constexpr int kAround = 48;
+  const auto rings = [&](float middle, float around, std::uint16_t joint) {
+    for (int ring = 0; ring <= 80; ++ring) {
+      for (int step = 0; step < kAround; ++step) {
+        const float angle = 2.0f * 3.14159265f * float(step) / float(kAround);
+        const float x = std::cos(angle);
+        const float y = std::sin(angle);
+        skin.positions.insert(
+            skin.positions.end(),
+            {middle + x * (around + off), y * (around + off), 0.7f + 0.01f * float(ring)});
+        skin.normals.insert(skin.normals.end(), {x, y, 0.0f});
+        skin.influences.push_back({{joint, 0, 0, 0}, {1.0f, 0.0f, 0.0f, 0.0f}});
+      }
+    }
+  };
+  rings(0.0f, radius, 0);
+  rings(0.4f, 0.04f, 2);
+  return skin;
+}
+
+}  // namespace
+
+KCD2S_TEST(refit, a_coat_stands_off_a_slimmer_trunk_by_its_size) {
+  const SkinFile his = trunk(0.16f, 0.0f);
+  const SkinFile hers = trunk(0.12f, 0.0f);
+  BodyField field;
+  KCD2S_CHECK(field.build(his, his.joints, hers));
+  const auto fitted = [&](float off) {
+    const SkinFile coat = trunk(0.16f, off);
+    return fit(coat, carry(coat.joints, his.joints), field, Worn::Clothes);
+  };
+  const std::vector<float> coat = fitted(0.04f);
+  const std::vector<float> shirt = fitted(0.02f);
+  const auto off_trunk = [](const std::vector<float>& places, std::size_t ring) {
+    return std::hypot(places[ring * 48 * 3], places[ring * 48 * 3 + 1]) - 0.12f;
+  };
+  // At the waist, three quarters of what it was on him, and the layers keep their order.
+  KCD2S_CHECK(std::fabs(off_trunk(coat, 45) - 0.03f) < 0.002f);
+  KCD2S_CHECK(std::fabs(off_trunk(shirt, 45) - 0.015f) < 0.002f);
+  // Far below the hips it hangs as it did.
+  KCD2S_CHECK(off_trunk(coat, 5) > 0.036f);
+  // The sleeve does not go with the trunk.
+  const std::size_t sleeve = (81 + 45) * 48 * 3;
+  KCD2S_CHECK(std::fabs(coat[sleeve] - 0.48f) < 0.002f);
+}
+
 KCD2S_TEST(refit, a_turned_joint_keeps_its_inverse) {
   std::vector<std::uint8_t> bytes = small_skin();
   const std::size_t record = 16 + 3 * 16 + 32 + 584;
