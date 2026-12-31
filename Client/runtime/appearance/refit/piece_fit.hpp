@@ -4,7 +4,8 @@
 // Simulated cloth is two skins: the drawn one, held by joints of its own ("vcloth_joint_0" and so
 // on), and a coarse one the simulation moves. The game drives each such joint with the simulated
 // vertex that lies within a centimetre of it at rest, and a joint without one stays where it is.
-// So the joints move exactly as the vertices of the simulated mesh do, in both files.
+// So the joints move exactly as the vertices of the simulated mesh do, in both files, and the drawn
+// cloth on them as the simulated mesh around it does.
 //
 // Plain data, no game calls: any thread.
 #pragma once
@@ -28,6 +29,8 @@ struct FitOptions {
   Worn worn = Worn::Clothes;
   // The mesh `bytes` is itself simulated: its vertices are given in `simulated`.
   bool is_simulated = false;
+  // How much wider a simulated skirt is drawn than it is simulated, metres.
+  float skirt_room = 0.0f;
 };
 
 // The file `bytes` fitted; empty when it cannot be. `simulated`: the mesh that moves the piece's

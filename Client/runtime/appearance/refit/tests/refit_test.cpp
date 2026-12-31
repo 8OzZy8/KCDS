@@ -497,6 +497,15 @@ KCD2S_TEST(refit, the_joints_of_a_cloth_go_with_its_simulated_vertices) {
   KCD2S_CHECK(std::fabs(skin.joints[1].bind[3] - 0.03f) < 1e-5f);
   KCD2S_CHECK(std::fabs(skin.joints[1].bind[7] - 0.01f) < 1e-5f);
   KCD2S_CHECK(std::fabs(skin.joints[1].bind[11] - 1.5f) < 1e-5f);
+  // The mesh's second vertex hangs on that joint by half and goes that far with the simulated mesh.
+  SimulatedMesh still = simulated;
+  still.after = still.before;
+  SkinFile unmoved;
+  KCD2S_CHECK(read_skin(fit_piece(bytes, his.joints, field, FitOptions{}, still), unmoved));
+  KCD2S_CHECK(std::fabs(skin.positions[3] - unmoved.positions[3] - 0.03f * 127.0f / 255.0f) <
+              1e-3f);
+  KCD2S_CHECK(std::fabs(skin.positions[5] - unmoved.positions[5] + 0.1f * 127.0f / 255.0f) < 1e-3f);
+  KCD2S_CHECK(skin.positions[0] == unmoved.positions[0]);
   Matrix34 back{};
   std::memcpy(back.data(), &fitted[second + 216], sizeof(back));
   KCD2S_CHECK(std::fabs(back[3] + 0.01f) < 1e-5f);
@@ -509,6 +518,29 @@ KCD2S_TEST(refit, the_joints_of_a_cloth_go_with_its_simulated_vertices) {
   options.is_simulated = true;
   KCD2S_CHECK(!fit_piece(bytes, his.joints, field, options, own).empty());
   KCD2S_CHECK(own.before.size() == 2 && own.after.size() == 2);
+}
+
+KCD2S_TEST(refit, a_skirt_is_drawn_wider_from_its_top_down) {
+  std::vector<std::uint8_t> bytes = small_skin();
+  const std::size_t bones = 16 + 3 * 16 + 32;
+  bytes[bones + 584 + 312] = 'V';
+  const std::size_t map = bytes.size() - 24;
+  // Both vertices hang on a joint of the cloth, the first 1.3 m lower and to the side.
+  put_u16(bytes, map, 1);
+  const SkinFile his = sphere(0.20f, 24, 48);
+  BodyField field;
+  KCD2S_CHECK(field.build(his, his.joints, his));
+  SimulatedMesh simulated;
+  simulated.before = simulated.after = {{0.0f, 0.0f, 1.6f}, {0.1f, 0.2f, 0.3f}};
+  FitOptions options;
+  options.skirt_room = 0.02f;
+  SkinFile skin;
+  KCD2S_CHECK(read_skin(fit_piece(bytes, his.joints, field, options, simulated), skin));
+  const float out = std::hypot(skin.positions[0] - 0.1f, skin.positions[1] - 0.2f);
+  KCD2S_CHECK(std::fabs(out - 0.02f) < 1e-4f);
+  KCD2S_CHECK(std::fabs(skin.positions[0] - 0.1f - 0.02f / std::sqrt(5.0f)) < 1e-4f);
+  KCD2S_CHECK(skin.positions[2] == 0.3f);
+  KCD2S_CHECK(std::fabs(skin.positions[3]) < 1e-6f && std::fabs(skin.positions[4]) < 1e-6f);
 }
 
 namespace {

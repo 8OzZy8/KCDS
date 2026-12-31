@@ -82,13 +82,17 @@ constexpr std::uint32_t kNeck = 10;
 constexpr std::uint32_t kWaist = 11;
 constexpr std::uint32_t kBodyParts[] = {kTorso, 3, 4, 5, kFeet, kNeck, kWaist, 12};
 
+// The shape that keeps cloth off a thigh reaches 2 cm less far beyond her hose than beyond his, so
+// the skirts made for him are drawn that much wider on her.
+constexpr float kSkirtRoom = 0.02f;
+
 constexpr char kCharacters[] = "Objects/characters/";
 constexpr char kMaleBody[] = "Objects/characters/humans/male/body/male_body.skin";
 constexpr char kFemaleBody[] = "Objects/characters/humans/female/body/female_body_naked.skin";
 constexpr char kMaleSkeleton[] = "Objects/characters/humans/male/skeleton/male.chr";
 constexpr char kFemaleSkeleton[] = "Objects/characters/humans/female/skeleton/female.chr";
 // A new fitting gives the cached files a new name.
-constexpr char kFitVersion[] = "10";
+constexpr char kFitVersion[] = "13";
 
 // ICryPak by byte offset in its vtable: FOpen, FReadRaw, FGetSize, FClose, OpenPacks.
 constexpr std::size_t kPakOpen = 288;
@@ -394,6 +398,9 @@ bool fit_element(Direction& direction, const std::string& file_path, const std::
       options.worn = Worn::Hood;
     } else if (part == kFeet) {
       options.worn = Worn::Shoe;
+    }
+    if (part == kWaist && direction.made_for == kMale) {
+      options.skirt_room = kSkirtRoom;
     }
     options.is_simulated = true;
     done = moved.empty() ||
