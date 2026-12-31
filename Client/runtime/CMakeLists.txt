@@ -58,6 +58,26 @@ if(KCD2S_BUILD_TESTS)
   kcd2s_add_test(NAME runtime.refit TARGET test_runtime_refit
     SOURCES appearance/refit/tests/refit_test.cpp appearance/refit/skin_file.cpp
             appearance/refit/body_fit.cpp)
+  kcd2s_add_test(NAME runtime.mounted_packs TARGET test_runtime_mounted_packs
+    SOURCES appearance/tests/mounted_packs_test.cpp)
+  kcd2s_add_test(NAME runtime.cut TARGET test_runtime_cut
+    SOURCES appearance/cut/tests/cut_test.cpp appearance/cut/tests/cut_blades_test.cpp appearance/cut/cut_mesh.cpp
+            appearance/cut/cut_opening.cpp
+            appearance/cut/blade_path.cpp appearance/cut/tests/blade_path_test.cpp
+            appearance/cut/tests/cloth_mesh_test.cpp
+            appearance/cut/tests/cloth_rest_test.cpp
+            appearance/cut/tests/skin_rewrite_test.cpp
+            appearance/cut/cloth_mesh.cpp
+            appearance/cut/skin_rewrite.cpp appearance/cut/fallen_piece.cpp
+            appearance/cut/prepared_cut.cpp appearance/cut/uncovered.cpp
+            appearance/cut/tests/uncovered_test.cpp
+            appearance/refit/skin_file.cpp studio/cgf_mesh.cpp)
+  kcd2s_add_test(NAME runtime.model_shapes TARGET test_runtime_model_shapes
+    SOURCES appearance/shape/tests/shape_layers_test.cpp appearance/shape/shape_layers.cpp
+            appearance/shape/tests/shape_file_test.cpp appearance/shape/shape_file.cpp
+            appearance/shape/tests/over_body_test.cpp appearance/shape/over_body.cpp
+            appearance/shape/tests/hung_things_test.cpp appearance/shape/hung_things.cpp
+    LIBS kcds::launcher kcd2s::integration)
   kcd2s_add_test(NAME runtime.distance_lod TARGET test_runtime_distance_lod
     SOURCES replicas/distance_lod_policy_test.cpp)
   kcd2s_add_test(NAME runtime.lod_budget_queue TARGET test_runtime_lod_budget_queue
@@ -80,6 +100,10 @@ if(KCD2S_BUILD_TESTS)
     SOURCES session/tests/resources_wait_test.cpp)
   kcd2s_add_test(NAME runtime.arm_ik TARGET test_runtime_arm_ik
     SOURCES animation/tests/arm_ik_test.cpp)
+  kcd2s_add_test(NAME runtime.bone_stretch TARGET test_runtime_bone_stretch
+    SOURCES animation/tests/bone_stretch_test.cpp)
+  kcd2s_add_test(NAME runtime.swing TARGET test_runtime_swing
+    SOURCES animation/tests/swing_test.cpp)
   kcd2s_add_test(NAME runtime.hand_ik TARGET test_runtime_hand_ik
     SOURCES animation/tests/hand_ik_test.cpp)
   kcd2s_add_test(NAME runtime.replica_hands TARGET test_runtime_replica_hands
@@ -955,7 +979,29 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            appearance/visibility.cpp appearance/worn_only.cpp
                                            appearance/skin_binding.cpp
                                            appearance/skin_binding_install.cpp
+                                           appearance/skin_buffers.cpp
                                            appearance/head_pieces.cpp
+                                           appearance/cut/blade_path.cpp
+                                           appearance/cut/cloth_mesh.cpp
+                                           appearance/cut/cut_mesh.cpp
+                                           appearance/cut/cut_opening.cpp
+                                           appearance/cut/fallen_piece.cpp
+                                           appearance/cut/loose_pieces.cpp
+                                           appearance/cut/prepared_cut.cpp
+                                           appearance/cut/skin_rewrite.cpp
+                                           appearance/cut/uncovered.cpp
+                                           appearance/cut/cut_setting.cpp
+                                           appearance/cut/worn_cut.cpp
+                                           appearance/cut/worn_skin.cpp
+                                           appearance/game_skins.cpp
+                                           appearance/inventory_figure.cpp
+                                           appearance/shape/shape_file.cpp
+                                           appearance/shape/shape_files.cpp
+                                           appearance/shape/shape_layers.cpp
+                                           appearance/shape/hung_things.cpp
+                                           appearance/shape/over_body.cpp
+                                           appearance/shape/shaped_skin.cpp
+                                           appearance/shape/worn_shape.cpp
                                            appearance/refit/skin_file.cpp
                                            appearance/refit/body_fit.cpp
                                            appearance/refit/women_pieces.cpp)
@@ -985,6 +1031,8 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            animation/feet_lock.cpp
                                            animation/no_gravity.cpp
                                            animation/pointing.cpp
+                                           animation/bone_lengths.cpp
+                                           animation/joint_swings.cpp
                                            animation/hand_targets.cpp
                                            animation/skeleton_info.cpp
                                            animation/female_retarget.cpp
