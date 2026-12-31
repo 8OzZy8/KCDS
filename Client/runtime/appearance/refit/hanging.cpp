@@ -27,6 +27,11 @@ constexpr float kMostLean = 0.5f;
 // An axis that points down less than this is not the one the thing hangs along.
 constexpr float kFarthest = 0.5f;
 constexpr int kRounds = 3;
+// Then the whole thing goes out until none of it lies nearer to her skin than this, or than it lay
+// to his, but no farther than `kMostOut` (metres). Only skin that faces the way out counts.
+constexpr float kOffSkin = 0.008f;
+constexpr float kMostOut = 0.03f;
+constexpr float kFaces = 0.5f;
 constexpr std::size_t kFewest = 3;
 
 // How far a thing goes out: `off` at its joint and `lean` more for each metre below it.
@@ -188,6 +193,26 @@ void lean_out(const std::vector<Vec3>& points, const BodyField& field, float roo
   }
 }
 
+// Brings a thing that came to lie in her skin out of it, whole.
+void keep_out(const std::vector<Vec3>& points, const BodyField& field, Way& way) {
+  float most = 0.0f;
+  for (const Vec3& point : points) {
+    float off_him = 0.0f;
+    float off_her = 0.0f;
+    Vec3 normal{};
+    const float wanted =
+        field.off_him(point, kNoFinger, off_him, normal) ? std::min(off_him, kOffSkin) : kOffSkin;
+    if (!field.off_her(moved(point, way.of(point)), kNoFinger, off_her, normal)) {
+      continue;
+    }
+    const float faces = normal[0] * way.out[0] + normal[1] * way.out[1];
+    if (faces > kFaces) {
+      most = std::max(most, (wanted - off_her) / faces);
+    }
+  }
+  way.off += std::min(most, kMostOut);
+}
+
 }  // namespace
 
 std::optional<Vec3> turned_axis(const Vec3& axis, const std::array<float, 4>& rotation) {
@@ -242,6 +267,7 @@ std::vector<std::optional<JointMove>> hang(const SkinFile& piece, const Carried&
     }
     way.joint = piece.joints[thing].bind[11];
     lean_out(points, field, room, way);
+    keep_out(points, field, way);
     for (std::size_t vertex = 0; vertex < count; ++vertex) {
       if (shares[vertex] <= 0.0f) {
         continue;

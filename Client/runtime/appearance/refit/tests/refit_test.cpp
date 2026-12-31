@@ -1063,8 +1063,8 @@ KCD2S_TEST(refit, a_sleeve_is_known_by_what_its_joints_hang_on) {
   add("LeftWeaponSheath", 0);
   const std::vector<Hold> holds = holds_of(skin);
   const std::size_t first = holds.size() - 3;
-  KCD2S_CHECK(holds[first].arm == 1.0f && holds[first + 1].arm == 1.0f);
-  KCD2S_CHECK(holds[first + 2].arm == 0.0f && holds[first + 2].sheath == 1.0f);
+  KCD2S_CHECK(holds[first].arm[0] == 1.0f && holds[first + 1].arm[0] == 1.0f);
+  KCD2S_CHECK(holds[first + 2].arm[0] == 0.0f && holds[first + 2].sheath == 1.0f);
 }
 
 KCD2S_TEST(refit, a_loose_coat_is_drawn_in_at_the_hips_and_stays_wide_at_the_hem) {
@@ -1084,6 +1084,8 @@ KCD2S_TEST(refit, a_loose_coat_is_drawn_in_at_the_hips_and_stays_wide_at_the_hem
   KCD2S_CHECK(std::fabs(off_hips(0.055f, 30) - 0.035f) < 0.001f);
   KCD2S_CHECK(off_hips(0.055f, 30) > off_hips(0.05f, 30) + 0.002f);
   KCD2S_CHECK(off_hips(0.055f, 3) > 0.053f);
+  // A wide sleeve or a cloak comes only so much nearer.
+  KCD2S_CHECK(std::fabs(off_hips(0.12f, 30) - 0.08f) < 0.001f);
   // What hangs from the belt lies on the skirt.
   KCD2S_CHECK(std::fabs(field.skirt_off({0.2f, 0.0f, 1.0f}, 0.055f) - 0.035f) < 0.001f);
 }

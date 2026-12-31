@@ -50,8 +50,9 @@ Carried carry(const std::vector<Joint>& piece_joints, const std::vector<Joint>& 
 // Fingers lie so close that the skin or cloth nearest to a point is often the next one's, so each
 // vertex knows its own: 1 to 5 on the left hand, 6 to 10 on the right. `hand`: the share of its
 // weights on the joints of a hand. `foot`: the same for a foot, the left one (0) or the right (1).
-// `head`: the same for the head and what hangs on it, as a visor does. `arm`: the same for an arm
-// from the shoulder's joint on, its hand too. `leg`: the same for a leg from the hip's joint on.
+// `head`: the same for the head and what hangs on it, as a visor does. `arm`: the same for the
+// left arm (0) and the right one from the shoulder's joint on, the hand too. `leg`: the same for a
+// leg from the hip's joint on.
 // `sheath`: the same for the joint of a scabbard.
 constexpr int kNoFinger = 0;
 struct Hold {
@@ -60,8 +61,8 @@ struct Hold {
   int side = 0;
   float foot = 0.0f;
   float head = 0.0f;
-  float arm = 0.0f;
-  float leg = 0.0f;
+  std::array<float, 2> arm{};
+  std::array<float, 2> leg{};
   float sheath = 0.0f;
 };
 std::vector<Hold> holds_of(const SkinFile& skin);
@@ -102,6 +103,8 @@ struct FieldSettings {
   // cut as loose as it was. It never lets a layer pass another one.
   float close = 0.015f;
   float loose = 1.0f;
+  // Nothing comes nearer to her than it was to him by more than this.
+  float most_in = 0.04f;
 };
 
 class BodyField {

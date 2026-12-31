@@ -100,6 +100,9 @@ constexpr float kSkinPatch = 0.006f;
 // Bringing a vertex out of her skin: the most rounds and the most it moves.
 constexpr int kOutRounds = 3;
 constexpr float kMostOut = 0.05f;
+// The same on a hand: farther, and two vertices of a glove side by side would come out on two sides
+// of it.
+constexpr float kMostOutOfHand = 0.015f;
 // A foot is at least this large each way, or the body has none.
 constexpr float kLeastFoot = 0.02f;
 // The same for a head and each part of it.
@@ -139,7 +142,7 @@ constexpr float kUnderArms = 0.4f;
 // How far from the shoulder a sleeve goes with the arm whole, and how far before the hand it stops
 // to; and how far off the arm its skin lies at most (metres).
 constexpr float kShoulderEnds = 0.06f;
-constexpr float kWristBegins = 0.05f;
+constexpr float kWristBegins = 0.10f;
 constexpr float kWidestArm = 0.10f;
 // The same for a leg. At its top the skin is that of the trunk.
 constexpr float kHipBegins = 0.08f;
@@ -243,9 +246,7 @@ constexpr const char* kFingers[] = {"Thumb", "Index", "Middle", "Ring", "Pinky"}
 // What a vertex held by this joint alone is held by.
 Hold hold_of(const std::string& joint) {
   int number = kNoFinger;
-  bool hand = false;
   for (const std::string name : kHands) {
-    hand = hand || joint.rfind(name, 0) == 0;
     for (const char* finger : kFingers) {
       ++number;
       if (joint.rfind(name + finger, 0) == 0) {
@@ -258,7 +259,7 @@ Hold hold_of(const std::string& joint) {
       return {kNoFinger, 0.0f, side, 1.0f};
     }
   }
-  return {kNoFinger, hand ? 1.0f : 0.0f};
+  return {};
 }
 
 // Whether cloth on one finger may follow the skin of the other; the palm goes with all of them.
@@ -270,16 +271,14 @@ bool together(int one, int other) {
 
 namespace {
 
-// Whether each joint is one of those named or hangs on one.
-template <std::size_t Count>
-std::vector<bool> joints_on(const std::vector<Joint>& joints, const char* const (&names)[Count]) {
+// Whether each joint is the one named or hangs on it.
+std::vector<bool> joints_on(const std::vector<Joint>& joints, const std::string& name) {
   std::vector<bool> all(joints.size(), false);
   // Parents come before their children in the file.
   for (std::size_t index = 0; index < joints.size(); ++index) {
     const int parent = joints[index].parent;
-    all[index] =
-        std::find(std::begin(names), std::end(names), joints[index].name) != std::end(names) ||
-        (parent >= 0 && std::size_t(parent) < index && all[std::size_t(parent)]);
+    all[index] = joints[index].name == name ||
+                 (parent >= 0 && std::size_t(parent) < index && all[std::size_t(parent)]);
   }
   return all;
 }
@@ -287,8 +286,7 @@ std::vector<bool> joints_on(const std::vector<Joint>& joints, const char* const 
 }  // namespace
 
 std::vector<bool> joints_of_head(const std::vector<Joint>& joints) {
-  constexpr const char* kHeads[] = {kHead};
-  return joints_on(joints, kHeads);
+  return joints_on(joints, kHead);
 }
 
 std::vector<Hold> holds_of(const SkinFile& skin) {
@@ -297,12 +295,21 @@ std::vector<Hold> holds_of(const SkinFile& skin) {
     joints.push_back(hold_of(joint.name));
   }
   const std::vector<bool> on_head = joints_of_head(skin.joints);
-  const std::vector<bool> on_arm = joints_on(skin.joints, kShoulders);
-  const std::vector<bool> on_leg = joints_on(skin.joints, kHips);
+  std::array<std::vector<bool>, 2> on_hand;
+  std::array<std::vector<bool>, 2> on_arm;
+  std::array<std::vector<bool>, 2> on_leg;
+  for (const std::size_t side : {0, 1}) {
+    on_hand[side] = joints_on(skin.joints, kHands[side]);
+    on_arm[side] = joints_on(skin.joints, kShoulders[side]);
+    on_leg[side] = joints_on(skin.joints, kHips[side]);
+  }
   for (std::size_t index = 0; index < joints.size(); ++index) {
     joints[index].head = on_head[index] ? 1.0f : 0.0f;
-    joints[index].arm = on_arm[index] ? 1.0f : 0.0f;
-    joints[index].leg = on_leg[index] ? 1.0f : 0.0f;
+    joints[index].hand = on_hand[0][index] || on_hand[1][index] ? 1.0f : 0.0f;
+    for (const std::size_t side : {0, 1}) {
+      joints[index].arm[side] = on_arm[side][index] ? 1.0f : 0.0f;
+      joints[index].leg[side] = on_leg[side][index] ? 1.0f : 0.0f;
+    }
     joints[index].sheath = skin.joints[index].name.find(kSheath) != std::string::npos ? 1.0f : 0.0f;
   }
   std::vector<Hold> holds(skin.positions.size() / 3);
@@ -320,8 +327,10 @@ std::vector<Hold> holds_of(const SkinFile& skin) {
       holds[vertex].hand += weight * joint.hand;
       holds[vertex].foot += weight * joint.foot;
       holds[vertex].head += weight * joint.head;
-      holds[vertex].arm += weight * joint.arm;
-      holds[vertex].leg += weight * joint.leg;
+      for (const std::size_t side : {0, 1}) {
+        holds[vertex].arm[side] += weight * joint.arm[side];
+        holds[vertex].leg[side] += weight * joint.leg[side];
+      }
       holds[vertex].sheath += weight * joint.sheath;
       if (weight > heaviest) {
         heaviest = weight;
@@ -333,8 +342,10 @@ std::vector<Hold> holds_of(const SkinFile& skin) {
       holds[vertex].hand /= total;
       holds[vertex].foot /= total;
       holds[vertex].head /= total;
-      holds[vertex].arm /= total;
-      holds[vertex].leg /= total;
+      for (const std::size_t side : {0, 1}) {
+        holds[vertex].arm[side] /= total;
+        holds[vertex].leg[side] /= total;
+      }
       holds[vertex].sheath /= total;
     }
   }
@@ -902,15 +913,15 @@ std::array<BodyField::Outline, BodyField::kParts> BodyField::outlines_of(
   if (place_of(joints, kFeet[0], ankle) && place_of(joints, kShoulders[0], shoulder)) {
     std::vector<Vec3> skin;
     for (std::size_t vertex = 0; vertex < body.points.size(); ++vertex) {
-      if (body.holds[vertex].arm < 0.5f) {
+      if (body.holds[vertex].arm[0] + body.holds[vertex].arm[1] < 0.5f) {
         skin.push_back(body.points[vertex]);
       }
     }
     outlines[kTrunk] = Outline::of(skin, {0.0f, 0.0f, ankle[2]}, {0.0f, 0.0f, shoulder[2]});
   }
-  // A limb's skin lies on its side of the body and within so far of the line from its first joint
-  // to its last.
-  const auto limb = [&](const char* first, const char* last, float Hold::* held, float widest) {
+  // A limb's skin lies within so far of the line from its first joint to its last.
+  const auto limb = [&](const char* first, const char* last, std::size_t side,
+                        std::array<float, 2> Hold::* held, float widest) {
     Vec3 start;
     Vec3 end;
     std::vector<Vec3> skin;
@@ -919,7 +930,7 @@ std::array<BodyField::Outline, BodyField::kParts> BodyField::outlines_of(
     }
     for (std::size_t vertex = 0; vertex < body.points.size(); ++vertex) {
       const Vec3& point = body.points[vertex];
-      if (body.holds[vertex].*held >= 0.5f && point[0] * start[0] > 0.0f &&
+      if ((body.holds[vertex].*held)[side] >= 0.5f &&
           length(minus(point, start)) + length(minus(point, end)) <
               length(minus(end, start)) + 2.0f * widest) {
         skin.push_back(point);
@@ -928,8 +939,8 @@ std::array<BodyField::Outline, BodyField::kParts> BodyField::outlines_of(
     return Outline::of(skin, start, end);
   };
   for (const std::size_t side : {0, 1}) {
-    outlines[kFirstArm + side] = limb(kShoulders[side], kHands[side], &Hold::arm, kWidestArm);
-    outlines[kFirstLeg + side] = limb(kHips[side], kFeet[side], &Hold::leg, kWidestLeg);
+    outlines[kFirstArm + side] = limb(kShoulders[side], kHands[side], side, &Hold::arm, kWidestArm);
+    outlines[kFirstLeg + side] = limb(kHips[side], kFeet[side], side, &Hold::leg, kWidestLeg);
   }
   return outlines;
 }
@@ -1117,16 +1128,16 @@ float BodyField::Reach::share(float along) const {
 
 void BodyField::take_in(const Vec3& point, const Hold& hold, bool each_leg, Vec3& place) const {
   const Vec3 before = place;
-  const std::size_t side = point[0] < 0.0f ? 0 : 1;
-  const float leg = each_leg ? hold.leg : 0.0f;
-  const std::pair<std::size_t, float> parts[] = {{kTrunk, 1.0f - hold.arm - leg - hold.sheath},
-                                                 {kFirstArm + side, hold.arm},
-                                                 {kFirstLeg + side, leg}};
-  for (const auto& [part, held] : parts) {
-    if (held <= 0.0f || his_outlines_[part].rings.empty() || her_outlines_[part].rings.empty()) {
+  const std::array<float, 2>& arm = hold.arm;
+  const std::array<float, 2> leg = each_leg ? hold.leg : std::array<float, 2>{};
+  const float trunk = 1.0f - arm[0] - arm[1] - leg[0] - leg[1] - hold.sheath;
+  const std::array<float, kParts> parts = {trunk, arm[0], arm[1], leg[0], leg[1]};
+  for (std::size_t part = 0; part < kParts; ++part) {
+    if (parts[part] <= 0.0f || his_outlines_[part].rings.empty() ||
+        her_outlines_[part].rings.empty()) {
       continue;
     }
-    const float share = held * reaches_[part].share(his_outlines_[part].seen(point)[2]);
+    const float share = parts[part] * reaches_[part].share(his_outlines_[part].seen(point)[2]);
     if (share > 0.0f) {
       Vec3 taken = before;
       take_in(part, point, share, taken);
@@ -1160,7 +1171,7 @@ void BodyField::take_in(std::size_t part, const Vec3& point, float share, Vec3& 
 float BodyField::drawn_in(float off, float his_size, float her_size) const {
   const float over = std::max(off - settings_.close, 0.0f);
   const float kept = std::clamp(off, 0.0f, settings_.close) + over * settings_.loose;
-  return kept * std::min(her_size / his_size, 1.0f);
+  return std::max(kept * std::min(her_size / his_size, 1.0f), off - settings_.most_in);
 }
 
 float BodyField::skirt_off(const Vec3& point, float off) const {
@@ -1313,7 +1324,7 @@ void bring_out(const Vec3& point, const Hold& hold, const BodyField& field, bool
   }
   const float whole = std::clamp(2.0f + off / settings.sunk, 0.0f, 1.0f);
   Vec3 out = place;
-  float left = kMostOut;
+  float left = kMostOut + (kMostOutOfHand - kMostOut) * hold.hand;
   for (int round = 0; round < kOutRounds && left > 0.0f; ++round) {
     if (!field.off_her(out, hold.finger, off, normal) || off >= wanted) {
       break;
