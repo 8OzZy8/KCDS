@@ -74,8 +74,8 @@ KCD2S_TEST(store_copy, manifests_require_bounded_well_formed_json) {
   const std::string fields = R"("CatalogNamespace":"n","CatalogItemId":"i","AppName":"a")";
   KCD2S_CHECK(!launch::parse_epic_ids(R"({"nested":[{)" + fields + "}]}"));
   KCD2S_CHECK(!launch::parse_epic_ids("{" + fields + "} trailing"));
-  KCD2S_CHECK(!launch::parse_epic_ids("{" + fields + R"(,"extra":"\uD800"})"));
-  KCD2S_CHECK(!launch::parse_epic_ids("{" + fields + R"(,"extra":"\uDC00"})"));
+  KCD2S_CHECK(!launch::parse_epic_ids("{" + fields + ",\"extra\":\"\\uD800\"}"));
+  KCD2S_CHECK(!launch::parse_epic_ids("{" + fields + ",\"extra\":\"\\uDC00\"}"));
   KCD2S_CHECK(!launch::parse_epic_ids("{" + fields + R"(,"extra":)" + std::string(40, '[') + "0" +
                                       std::string(40, ']') + "}"));
   KCD2S_CHECK(!launch::parse_epic_ids("{" + fields + "}" + std::string(1024 * 1024, ' ')));
