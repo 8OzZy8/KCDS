@@ -48,12 +48,23 @@ std::vector<Hanging> hanging_below(const refit::SkinFile& skirt, float height) {
       }
     }
     const Vector3 place = place_at(skirt.positions, vertex);
-    if (moved_by_cloth > 0.0f && place[2] < height) {
+    if (moved_by_cloth > 0.0f && std::isfinite(place[0]) && std::isfinite(place[1]) &&
+        std::isfinite(place[2]) && place[2] < height) {
       hanging.push_back({vertex, place, moved_by_cloth / all});
     }
   }
-  std::sort(hanging.begin(), hanging.end(),
-            [](const Hanging& a, const Hanging& b) { return a.place[2] < b.place[2]; });
+  std::sort(hanging.begin(), hanging.end(), [](const Hanging& a, const Hanging& b) {
+    if (a.place[2] != b.place[2]) {
+      return a.place[2] < b.place[2];
+    }
+    if (a.place[0] != b.place[0]) {
+      return a.place[0] < b.place[0];
+    }
+    if (a.place[1] != b.place[1]) {
+      return a.place[1] < b.place[1];
+    }
+    return a.vertex < b.vertex;
+  });
   return hanging;
 }
 
@@ -70,18 +81,26 @@ float counts_in_step(float distance) {
 }
 
 float further_for_step(float own, float below, float below_hips) {
-  return own > 0.0f ? std::clamp(kWidens * below_hips, 0.0f, std::max(below - own, 0.0f)) : 0.0f;
+  if (!std::isfinite(own) || !std::isfinite(below) || !std::isfinite(below_hips) || own <= 0.0f) {
+    return 0.0f;
+  }
+  return std::clamp(kWidens * below_hips, 0.0f, std::max(below - own, 0.0f));
 }
 
 void make_room_for_steps(const refit::SkinFile& skirt, std::vector<PartMoves>& parts) {
   const std::optional<Vector3> hips = hips_of(skirt);
-  if (!hips || parts.empty()) {
+  const std::size_t vertices = skirt.positions.size() / 3;
+  if (!hips || parts.empty() || vertices == 0 || skirt.influences.size() != vertices) {
     return;
   }
   const std::vector<Hanging> hanging = hanging_below(skirt, (*hips)[2]);
   // How far out each part moves the vertices, and the cloth a step farther down.
   std::vector<std::vector<float>> own(parts.size());
   for (std::size_t part = 0; part < parts.size(); ++part) {
+    if (parts[part].moves.size() != vertices) {
+      continue;
+    }
+    own[part].reserve(hanging.size());
     for (const Hanging& one : hanging) {
       own[part].push_back(outwards(parts[part].moves[one.vertex], one.place, *hips));
     }
@@ -93,7 +112,12 @@ void make_room_for_steps(const refit::SkinFile& skirt, std::vector<PartMoves>& p
     while (place[2] - hanging[lowest].place[2] > kStepEnds) {
       ++lowest;
     }
-    for (std::size_t other = lowest; other < index; ++other) {
+    // Include equal-height vertices symmetrically so the result does not depend on vertex order.
+    for (std::size_t other = lowest; other < hanging.size() && hanging[other].place[2] <= place[2];
+         ++other) {
+      if (other == index) {
+        continue;
+      }
       const Vector3 way = minus(hanging[other].place, place);
       const float squared = dot(way, way);
       if (squared >= kStepEnds * kStepEnds) {
@@ -101,11 +125,17 @@ void make_room_for_steps(const refit::SkinFile& skirt, std::vector<PartMoves>& p
       }
       const float counts = counts_in_step(std::sqrt(squared));
       for (std::size_t part = 0; part < parts.size(); ++part) {
+        if (own[part].empty()) {
+          continue;
+        }
         below[part][index] = std::max(below[part][index], own[part][other] * counts);
       }
     }
   }
   for (std::size_t part = 0; part < parts.size(); ++part) {
+    if (own[part].empty()) {
+      continue;
+    }
     for (std::size_t index = 0; index < hanging.size(); ++index) {
       const Hanging& one = hanging[index];
       const float now = own[part][index];

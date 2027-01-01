@@ -1,6 +1,7 @@
 #include "../step_room.hpp"
 
 #include <cmath>
+#include <limits>
 
 #include "kcd2s/testkit.hpp"
 
@@ -90,4 +91,67 @@ KCD2S_TEST(step_room, a_slimmer_body_draws_the_skirt_in_as_before) {
   shape::make_room_for_steps(skirt.skin, skirt.parts);
   KCD2S_CHECK(near(skirt.out(0), -0.02f));
   KCD2S_CHECK(near(skirt.out(1), -0.05f));
+}
+
+KCD2S_TEST(step_room, mismatched_moves_size_is_skipped_safely) {
+  Skirt skirt;
+  skirt.add(0.15f, 0.06f);
+  skirt.add(0.25f, 0.09f);
+  skirt.parts.push_back({"short", {{0.0f, 0.05f, 0.0f}}, {}});
+  shape::make_room_for_steps(skirt.skin, skirt.parts);
+  // The matching part still widens, while the mismatched part is left untouched.
+  KCD2S_CHECK(near(skirt.out(0), 0.09f));
+  KCD2S_CHECK(near(skirt.out(1), 0.09f));
+  KCD2S_CHECK(skirt.parts[1].moves.size() == 1);
+  if (skirt.parts[1].moves.size() == 1) {
+    KCD2S_CHECK(near(skirt.parts[1].moves[0][1], 0.05f));
+  }
+}
+
+KCD2S_TEST(step_room, further_for_step_rejects_non_finite_inputs) {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  KCD2S_CHECK(shape::further_for_step(nan, 0.1f, 0.2f) == 0.0f);
+  KCD2S_CHECK(shape::further_for_step(0.05f, nan, 0.2f) == 0.0f);
+  KCD2S_CHECK(shape::further_for_step(0.05f, 0.1f, nan) == 0.0f);
+  KCD2S_CHECK(shape::further_for_step(inf, 0.1f, 0.2f) == 0.0f);
+  KCD2S_CHECK(shape::further_for_step(0.05f, inf, 0.2f) == 0.0f);
+  KCD2S_CHECK(shape::further_for_step(0.05f, 0.1f, inf) == 0.0f);
+}
+
+KCD2S_TEST(step_room, equal_height_vertices_are_order_independent) {
+  Skirt forward;
+  forward.add(0.20f, 0.06f);
+  forward.add(0.20f, 0.09f);
+  Skirt reversed;
+  reversed.add(0.20f, 0.09f);
+  reversed.add(0.20f, 0.06f);
+  shape::make_room_for_steps(forward.skin, forward.parts);
+  shape::make_room_for_steps(reversed.skin, reversed.parts);
+  KCD2S_CHECK(near(forward.out(0), reversed.out(1)));
+  KCD2S_CHECK(near(forward.out(1), reversed.out(0)));
+  KCD2S_CHECK(near(forward.out(0), 0.09f));
+  KCD2S_CHECK(near(forward.out(1), 0.09f));
+}
+
+KCD2S_TEST(step_room, equal_height_vertices_with_non_finite_xy_are_skipped_safely) {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  Skirt skirt;
+  skirt.add(0.20f, 0.06f);
+  skirt.add(0.20f, 0.08f);
+  skirt.add(0.20f, 0.09f);
+  skirt.add(0.20f, 0.07f);
+  // Set NaN/Inf x and y on two equal-height vertices while keeping finite heights.
+  skirt.skin.positions[3 * 1 + 0] = nan;
+  skirt.skin.positions[3 * 3 + 1] = nan;
+  skirt.add(0.20f, 0.12f);
+  skirt.skin.positions[3 * 4 + 0] = inf;
+  shape::make_room_for_steps(skirt.skin, skirt.parts);
+  // Valid equal-height vertices still widen symmetrically; non-finite vertices are untouched.
+  KCD2S_CHECK(near(skirt.out(0), 0.09f));
+  KCD2S_CHECK(near(skirt.out(1), 0.08f));
+  KCD2S_CHECK(near(skirt.out(2), 0.09f));
+  KCD2S_CHECK(near(skirt.out(3), 0.07f));
+  KCD2S_CHECK(near(skirt.out(4), 0.12f));
 }
