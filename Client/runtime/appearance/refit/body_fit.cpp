@@ -1307,7 +1307,8 @@ float least_off(float off, float hand, const FieldSettings& settings) {
 // A glove comes out on the side it lay on: in a thin hand the skin of the other side can be the
 // nearer one, and vertices side by side would part. All that depends on nothing but its place, so
 // vertices two pieces share stay together. What is worn over other clothes keeps a little farther
-// off her than it lay off him, or they would come through it.
+// off her than it lay off him, or they would come through it. Round the neck they and it took the
+// size of hers together, so nothing is added there.
 void bring_out(const Vec3& point, const Hold& hold, const BodyField& field, Worn worn,
                Vec3& place) {
   const FieldSettings& settings = field.settings();
@@ -1318,7 +1319,11 @@ void bring_out(const Vec3& point, const Hold& hold, const BodyField& field, Worn
   }
   float wanted = least_off(off, hold.hand, settings);
   if (worn == Worn::Hood) {
-    wanted = std::max(wanted, std::min(off, settings.over) + settings.apart);
+    Vec3 on_neck;
+    float with_neck = 0.0f;
+    field.on_her_neck(plus(point, on_him, -off), false, on_neck, with_neck);
+    const float over = std::min(off, settings.over) + settings.apart;
+    wanted = std::max(wanted, over * (1.0f - with_neck));
   }
   const float whole = std::clamp(2.0f + off / settings.sunk, 0.0f, 1.0f);
   Vec3 out = place;

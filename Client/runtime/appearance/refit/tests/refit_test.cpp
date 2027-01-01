@@ -973,6 +973,17 @@ KCD2S_TEST(refit, a_collar_takes_the_size_of_her_neck) {
   KCD2S_CHECK(!field.on_her_neck({0.2f, 0.02f, 1.5f}, false, place, share));
   KCD2S_CHECK(!field.on_her_neck({0.0f, 0.1f, 1.1f}, false, place, share));
 
+  // It is not pushed wide again: the collar it lies over got narrower too.
+  const SkinFile hood = neck(his, 0.04f, -0.05f, 0.0f);
+  const std::vector<float> lowered = fit(hood, carry(hood.joints, hers.joints), field, Worn::Hood);
+  const std::size_t round = (lowered.size() / 3 / 48 - 1) * 48 * 3;
+  const float off = std::hypot(lowered[round], lowered[round + 1] + 0.01f) - 0.05f;
+  std::printf("OFF %f\n", off);
+  for (size_t r = 0; r < lowered.size() / 3 / 48; ++r)
+    std::printf("%f %f\n", std::hypot(lowered[r * 144], lowered[r * 144 + 1] + .01f),
+                lowered[r * 144 + 2] - 1.41f);
+  KCD2S_CHECK(off > 0.028f && off < 0.036f);
+
   // The collar reaches as far up her neck as it did up his, in the size of the neck, and no
   // vertex of it lies above one that was above it.
   const SkinFile collar = neck(his, 0.01f, -0.10f, 0.04f);
