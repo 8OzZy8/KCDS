@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <set>
 
 #include "step_room.hpp"
@@ -50,6 +51,46 @@ constexpr float kMostLean = 0.14f;
 // What hangs straight down lies on the skirt as far as this, a scabbard only right below its mouth.
 constexpr float kAlongSkirt = 0.35f;
 
+// Ignore sub-10-micron displacements and tiny rotations so division never overflows on near-zero
+// values.
+constexpr float kMinLength = 1e-5f;
+constexpr float kMinTurn = 1e-6f;
+
+bool is_finite(const Vector3& v) {
+  return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+}
+
+bool is_finite_vec3(const float (&v)[3]) {
+  return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+}
+
+bool is_finite_quat(const float (&q)[4]) {
+  return std::isfinite(q[0]) && std::isfinite(q[1]) && std::isfinite(q[2]) && std::isfinite(q[3]);
+}
+
+bool is_finite_quat(const std::array<float, 4>& q) {
+  return std::isfinite(q[0]) && std::isfinite(q[1]) && std::isfinite(q[2]) && std::isfinite(q[3]);
+}
+
+bool is_finite(const ik::QuatT& joint) {
+  return is_finite_quat(joint.q) && is_finite_vec3(joint.t);
+}
+
+bool has_way(const WeaponWay& way) {
+  return (is_finite(way.by) && length_of(way.by) > kMinLength) ||
+         (is_finite(way.turn) && length_of(way.turn) > kMinLength);
+}
+
+bool has_move(const WeaponMove& move) {
+  if (!is_finite(move.by) || !is_finite(move.pivot) || !is_finite_quat(move.turn)) {
+    return false;
+  }
+  const bool moves = length_of(move.by) > kMinLength;
+  const float sin_half = std::hypot(move.turn[0], move.turn[1], move.turn[2]);
+  const bool turns = sin_half > kMinTurn || std::fabs(move.turn[3] - 1.0f) > kMinTurn;
+  return moves || turns;
+}
+
 Vector3 on_axes(const float q[4], const Vector3& move) {
   const float inverse[] = {-q[0], -q[1], -q[2], q[3]};
   Vector3 local{};
@@ -64,22 +105,46 @@ Vector3 position(const ik::QuatT& joint) {
 // How far what lies on the clothes at a place goes with a part: as far as a skirt there, which
 // makes room for the steps of a body that stands with its hips at this height.
 Vector3 clothes_move(const WeaponPart& part, const Vector3& place, float hips) {
+  if (!part.file || part.part >= part.file->parts.size() || !is_finite(place)) {
+    return {};
+  }
   constexpr float kApart = 0.02f;
   const auto move_at = [&](float below) {
     return weapon_move(*part.file, part.file->parts[part.part],
                        {place[0], place[1], place[2] - below});
   };
   const Vector3 move = move_at(0.0f);
+  if (!is_finite(move)) {
+    return {};
+  }
   const float own = length_of(move);
+  if (!std::isfinite(hips) || !std::isfinite(own) || own <= kMinLength) {
+    return move;
+  }
   const float below_hips = hips - place[2];
-  if (below_hips <= 0.0f || dot(move, off_trunk(part.file->middle, place)) <= 0.0f) {
+  const Vector3 away = off_trunk(part.file->middle, place);
+  if (!std::isfinite(below_hips) || below_hips <= 0.0f || !is_finite(away)) {
+    return move;
+  }
+  const float outward = dot(move, away);
+  if (!std::isfinite(outward) || outward <= 0.0f) {
     return move;
   }
   float farthest = own;
   for (float below = kApart; below < kStepEnds; below += kApart) {
-    farthest = std::max(farthest, length_of(move_at(below)) * counts_in_step(below));
+    const Vector3 lower = move_at(below);
+    const float lower_len = length_of(lower);
+    if (is_finite(lower) && std::isfinite(lower_len)) {
+      farthest = std::max(farthest, lower_len * counts_in_step(below));
+    }
   }
-  return moved(move, move, further_for_step(own, farthest, below_hips) / own);
+  const float further = further_for_step(own, farthest, below_hips);
+  const float scale = further / own;
+  if (!std::isfinite(scale)) {
+    return move;
+  }
+  const Vector3 result = moved(move, move, scale);
+  return is_finite(result) ? result : move;
 }
 
 // How a weapon with its upper end at `mouth` and its far end at `tip` goes with a part. The mouth
@@ -87,24 +152,88 @@ Vector3 clothes_move(const WeaponPart& part, const Vector3& place, float hips) {
 // growth is farther. It never leans in, also when a part makes the body slimmer.
 WeaponWay hanging_way(const WeaponPart& part, const Vector3& mouth, const Vector3& tip, float along,
                       float hips) {
+  if (!part.file || part.part >= part.file->parts.size() || !is_finite(mouth) || !is_finite(tip) ||
+      !std::isfinite(along)) {
+    return {};
+  }
   WeaponWay way{clothes_move(part, mouth, hips), {}};
+  if (!is_finite(way.by)) {
+    return {};
+  }
   const Vector3 down = minus(tip, mouth);
   const float length = length_of(down);
   const float distance = length_of(way.by);
-  if (length <= 0.0f || distance <= 0.0f) {
+  if (!std::isfinite(length) || length <= kMinLength || !std::isfinite(distance) ||
+      distance <= kMinLength) {
     return way;
   }
-  const bool inwards = dot(way.by, off_trunk(part.file->middle, mouth)) < 0.0f;
+  const Vector3 away = off_trunk(part.file->middle, mouth);
+  if (!is_finite(away)) {
+    return way;
+  }
+  const float outward = dot(way.by, away);
+  if (!std::isfinite(outward)) {
+    return way;
+  }
+  const bool inwards = outward < 0.0f;
   const Vector3 out = moved({}, way.by, (inwards ? -1.0f : 1.0f) / distance);
+  if (!is_finite(out)) {
+    return way;
+  }
   float lean = 0.0f;
   constexpr float kApart = 0.05f;
   for (float far_down = kLiesDown; far_down < along + kApart / 2; far_down += kApart) {
     const Vector3 below = clothes_move(part, moved(mouth, down, far_down / length), hips);
-    lean = std::max(lean, dot(minus(below, way.by), out) / far_down);
+    if (!is_finite(below)) {
+      continue;
+    }
+    const float extra = dot(minus(below, way.by), out) / far_down;
+    if (std::isfinite(extra)) {
+      lean = std::max(lean, extra);
+    }
   }
   lean = std::min(lean, kMostLean);
-  way.turn = moved({}, cross(down, out), lean / length);
+  const Vector3 turn = moved({}, cross(down, out), lean / length);
+  if (is_finite(turn)) {
+    way.turn = turn;
+  }
   return way;
+}
+
+bool hand_goal(const ik::Pose& pose, const Vector3& hand, const WeaponMount& mount,
+               const WeaponMove& move, float& away_out, Vector3& to_out) {
+  if (!has_move(move)) {
+    return false;
+  }
+  float away = kHandAway;
+  for (const int joint : mount.held_at) {
+    if (joint < 0 || joint >= pose.count || !is_finite(pose.absolute[joint])) {
+      continue;
+    }
+    const Vector3 before = move.before(position(pose.absolute[joint]));
+    if (!is_finite(before)) {
+      continue;
+    }
+    const float distance = length_of(minus(hand, before));
+    if (std::isfinite(distance)) {
+      away = std::min(away, distance);
+    }
+  }
+  const float share = std::clamp((kHandAway - away) / (kHandAway - kHandOnWeapon), 0.0f, 1.0f);
+  if (!(share > 0.0f && std::isfinite(share))) {
+    return false;
+  }
+  const Vector3 after = move.after(hand);
+  if (!is_finite(after)) {
+    return false;
+  }
+  const Vector3 to = moved(hand, minus(after, hand), share * share * (3.0f - 2.0f * share));
+  if (!is_finite(to)) {
+    return false;
+  }
+  away_out = away;
+  to_out = to;
+  return true;
 }
 
 }  // namespace
@@ -114,7 +243,7 @@ WeaponParts weapon_parts(const std::vector<Layer>& layers) {
   std::set<std::string> seen;
   for (const Layer& layer : layers) {
     // The weights of repeated files have already been added. Leaving layers still have a weight.
-    if (!layer.models.empty() || !seen.insert(layer.path).second) {
+    if (!layer.file || !layer.models.empty() || !seen.insert(layer.path).second) {
       continue;
     }
     for (std::size_t index = 0; index < layer.file->parts.size(); ++index) {
@@ -130,6 +259,9 @@ WeaponParts weapon_parts(const std::vector<Layer>& layers) {
 std::vector<WeaponMount> weapon_mounts(const ik::Pose& pose, const WeaponParts& parts,
                                        const std::function<int(const char*)>& joint_id,
                                        const std::function<const ik::QuatT*(int)>& rest) {
+  if (pose.count <= 0 || !pose.parents || !pose.absolute || !pose.relative || !joint_id || !rest) {
+    return {};
+  }
   std::vector<int> roots(pose.count, -1);
   std::vector<int> slots;
   std::vector<int> placed_on(pose.count, -1);
@@ -146,7 +278,7 @@ std::vector<WeaponMount> weapon_mounts(const ik::Pose& pose, const WeaponParts& 
   // The belt can carry the sheath, or the sheath can hang directly on the spine.
   for (int joint = 0; joint < pose.count; ++joint) {
     const auto parent = pose.parents[joint];
-    if (parent != ik::kNoParent && roots[parent] >= 0) {
+    if (parent != ik::kNoParent && parent < pose.count && roots[parent] >= 0) {
       roots[joint] = roots[parent];
     }
   }
@@ -156,7 +288,7 @@ std::vector<WeaponMount> weapon_mounts(const ik::Pose& pose, const WeaponParts& 
   const int belt = joint_id("LeftWeaponSecondaryBelt");
   const int hips = joint_id("Hips");
   const ik::QuatT* hips_rest = hips >= 0 && hips < pose.count ? rest(hips) : nullptr;
-  const float hips_height = hips_rest ? hips_rest->t[2] : -INFINITY;
+  const float hips_height = hips_rest && is_finite(*hips_rest) ? hips_rest->t[2] : -INFINITY;
   if (sheath >= 0 && sheath < pose.count) {
     for (const int joint : {joint_id("LeftWeaponSlot"), tip}) {
       if (joint >= 0 && joint < pose.count && roots[joint] != roots[sheath]) {
@@ -167,13 +299,14 @@ std::vector<WeaponMount> weapon_mounts(const ik::Pose& pose, const WeaponParts& 
   }
   std::vector<WeaponMount> mounts;
   for (int root = 0; root < pose.count; ++root) {
-    if (roots[root] != root || pose.parents[root] == ik::kNoParent) {
+    if (roots[root] != root || pose.parents[root] == ik::kNoParent ||
+        pose.parents[root] >= pose.count) {
       continue;
     }
     const int placed = placed_on[root];
     const int body = placed >= 0 && placed < pose.count ? placed : pose.parents[root];
     const ik::QuatT* bind = rest(body);
-    if (!bind) {
+    if (!bind || !is_finite(*bind)) {
       continue;
     }
     WeaponMount mount{body, {}, {}, {}, std::vector<WeaponWay>(parts.size()), root};
@@ -181,7 +314,7 @@ std::vector<WeaponMount> weapon_mounts(const ik::Pose& pose, const WeaponParts& 
       if (roots[joint] == root) {
         mount.carried.push_back(joint);
         const auto above = pose.parents[joint];
-        if (above != ik::kNoParent && roots[above] != root) {
+        if (above != ik::kNoParent && above < pose.count && roots[above] != root) {
           mount.roots.push_back(joint);
         }
       }
@@ -191,11 +324,17 @@ std::vector<WeaponMount> weapon_mounts(const ik::Pose& pose, const WeaponParts& 
     // other slots keep still on their body joint: taking them from the pose keeps the retarget's
     // placement, which a woman's skeleton does not know.
     const bool swung_by_clips = is_scabbard && pose.parents[root] == body;
-    const auto resting = [&](int joint) {
+    const auto resting = [&](int joint) -> std::optional<Vector3> {
       const ik::QuatT* own = swung_by_clips ? rest(joint) : nullptr;
-      return position(
-          own ? *own
-              : ik::compose(*bind, ik::relative_to(pose.absolute[body], pose.absolute[joint])));
+      if (own) {
+        return is_finite(*own) ? std::optional<Vector3>(position(*own)) : std::nullopt;
+      }
+      if (!is_finite(pose.absolute[body]) || !is_finite(pose.absolute[joint])) {
+        return std::nullopt;
+      }
+      const ik::QuatT placed =
+          ik::compose(*bind, ik::relative_to(pose.absolute[body], pose.absolute[joint]));
+      return is_finite(placed) ? std::optional<Vector3>(position(placed)) : std::nullopt;
     };
     for (const int joint : slots) {
       if (roots[joint] == root && joint != tip && joint != belt) {
@@ -205,21 +344,32 @@ std::vector<WeaponMount> weapon_mounts(const ik::Pose& pose, const WeaponParts& 
     if (is_scabbard) {
       mount.pivot = sheath;
     }
-    const Vector3 place = resting(mount.pivot);
-    Vector3 end = place;
+    const std::optional<Vector3> place = resting(mount.pivot);
+    if (!place) {
+      continue;
+    }
+    Vector3 end = *place;
     float along = kLiesDown;
     if (is_scabbard && tip >= 0 && tip < pose.count) {
-      end = resting(tip);
+      const std::optional<Vector3> tip_place = resting(tip);
+      if (!tip_place) {
+        continue;
+      }
+      end = *tip_place;
     } else if (hangs_down[root]) {
       end[2] -= kAlongSkirt;
       along = kAlongSkirt;
     }
     for (std::size_t index = 0; index < parts.size(); ++index) {
-      const WeaponWay way = hanging_way(parts[index], place, end, along, hips_height);
-      mount.ways[index] = {on_axes(bind->q, way.by), on_axes(bind->q, way.turn)};
+      const WeaponWay way = hanging_way(parts[index], *place, end, along, hips_height);
+      const Vector3 local_by = on_axes(bind->q, way.by);
+      const Vector3 local_turn = on_axes(bind->q, way.turn);
+      if (is_finite(local_by) && is_finite(local_turn)) {
+        mount.ways[index] = {local_by, local_turn};
+      }
     }
     if (std::any_of(mount.ways.begin(), mount.ways.end(),
-                    [](const WeaponWay& way) { return way.by != Vector3{}; })) {
+                    [](const WeaponWay& way) { return has_way(way); })) {
       mounts.push_back(std::move(mount));
     }
   }
@@ -239,67 +389,186 @@ Vector3 WeaponMove::before(const Vector3& place) const {
 
 void WeaponMount::blend(const std::vector<float>& weights) {
   way = {};
-  for (std::size_t index = 0; index < ways.size(); ++index) {
+  const std::size_t count = std::min(ways.size(), weights.size());
+  for (std::size_t index = 0; index < count; ++index) {
+    if (!std::isfinite(weights[index]) || !is_finite(ways[index].by) ||
+        !is_finite(ways[index].turn)) {
+      continue;
+    }
     way.by = moved(way.by, ways[index].by, weights[index]);
     way.turn = moved(way.turn, ways[index].turn, weights[index]);
+  }
+  if (!is_finite(way.by)) {
+    way.by = {};
+  }
+  if (!is_finite(way.turn)) {
+    way.turn = {};
   }
 }
 
 WeaponMove WeaponMount::apply(ik::Pose& pose) const {
   WeaponMove move;
-  if (way.by == Vector3{}) {
+  if (!pose.absolute || !pose.relative || !pose.parents || pose.count <= 0) {
+    return move;
+  }
+  if (!is_finite(way.by) || !is_finite(way.turn)) {
+    return move;
+  }
+  const bool moves = length_of(way.by) > kMinLength;
+  const float angle = length_of(way.turn);
+  const bool turns = angle > kMinLength;
+  if (!moves && !turns) {
+    return move;
+  }
+  if (body < 0 || body >= pose.count || pivot < 0 || pivot >= pose.count) {
+    return move;
+  }
+  if (!is_finite(pose.absolute[body]) || !is_finite(pose.absolute[pivot])) {
     return move;
   }
   const float* axes = pose.absolute[body].q;
-  animation::arm_ik::rotate(axes, way.by.data(), move.by.data());
+  if (moves) {
+    animation::arm_ik::rotate(axes, way.by.data(), move.by.data());
+  }
   move.pivot = position(pose.absolute[pivot]);
-  const float angle = length_of(way.turn);
-  if (angle > 0.0f) {
+  if (turns) {
     Vector3 about{};
     animation::arm_ik::rotate(axes, way.turn.data(), about.data());
+    if (!is_finite(about)) {
+      return {};
+    }
+    const float scale = std::sin(angle / 2) / angle;
     for (int axis = 0; axis < 3; ++axis) {
-      move.turn[axis] = about[axis] * std::sin(angle / 2) / angle;
+      move.turn[axis] = about[axis] * scale;
     }
     move.turn[3] = std::cos(angle / 2);
   }
+  if (!is_finite(move.by) || !is_finite(move.pivot) || !is_finite_quat(move.turn)) {
+    return {};
+  }
   for (const int joint : carried) {
+    if (joint < 0 || joint >= pose.count) {
+      continue;
+    }
     ik::QuatT& now = pose.absolute[joint];
+    if (!is_finite(now)) {
+      continue;
+    }
     const Vector3 place = move.after(position(now));
+    float turned[4];
+    ik::multiply(move.turn.data(), now.q, turned);
+    if (!is_finite(place) || !is_finite_quat(turned)) {
+      continue;
+    }
     std::copy(place.begin(), place.end(), now.t);
-    ik::multiply(move.turn.data(), now.q, now.q);
+    std::copy(turned, turned + 4, now.q);
   }
   // Everything below the roots keeps its place on them, and with it its swing.
   for (const int root : roots) {
-    pose.relative[root] = ik::relative_to(pose.absolute[pose.parents[root]], pose.absolute[root]);
+    if (root < 0 || root >= pose.count) {
+      continue;
+    }
+    const auto parent = pose.parents[root];
+    if (parent == ik::kNoParent || parent >= pose.count) {
+      continue;
+    }
+    if (!is_finite(pose.absolute[parent]) || !is_finite(pose.absolute[root])) {
+      continue;
+    }
+    const ik::QuatT rel = ik::relative_to(pose.absolute[parent], pose.absolute[root]);
+    if (is_finite(rel)) {
+      pose.relative[root] = rel;
+    }
   }
   return move;
 }
 
+bool valid_arm_pose(const ik::Pose& pose, const ik::Chain& arm) {
+  if (!pose.absolute || !pose.relative || !pose.parents || pose.count <= 0) {
+    return false;
+  }
+  for (const int joint : {arm.upper, arm.fore, arm.hand, arm.grip}) {
+    if (joint < 0 || joint >= pose.count || !is_finite(pose.absolute[joint])) {
+      return false;
+    }
+    const auto parent = pose.parents[joint];
+    if (parent != ik::kNoParent && (parent >= pose.count || !is_finite(pose.absolute[parent]))) {
+      return false;
+    }
+  }
+  for (const int joint : arm.below) {
+    if (joint < 0 || joint >= pose.count || !is_finite(pose.relative[joint])) {
+      return false;
+    }
+    const auto parent = pose.parents[joint];
+    if (parent != ik::kNoParent && parent >= pose.count) {
+      return false;
+    }
+  }
+  return true;
+}
+
 void bring_hand(ik::Pose& pose, const ik::Chain& arm, const WeaponMount& mount,
                 const WeaponMove& move) {
-  if (move.by == Vector3{}) {
+  if (!valid_arm_pose(pose, arm)) {
     return;
   }
   const Vector3 hand = position(pose.absolute[arm.grip]);
-  float away = kHandAway;
-  for (const int joint : mount.held_at) {
-    const Vector3 before = move.before(position(pose.absolute[joint]));
-    away = std::min(away, length_of(minus(hand, before)));
-  }
-  const float share = std::clamp((kHandAway - away) / (kHandAway - kHandOnWeapon), 0.0f, 1.0f);
-  if (share <= 0.0f) {
+  float away = 0.0f;
+  Vector3 to{};
+  if (!hand_goal(pose, hand, mount, move, away, to)) {
     return;
   }
-  const Vector3 to =
-      moved(hand, minus(move.after(hand), hand), share * share * (3.0f - 2.0f * share));
+  const float shift = length_of(minus(to, hand));
+  if (!std::isfinite(shift) || shift <= kMinLength) {
+    return;
+  }
   ik::Goal goal;
   std::copy(to.begin(), to.end(), goal.position);
   ik::solve(pose, arm, goal);
 }
 
+void bring_hand(ik::Pose& pose, const ik::Chain& arm, const std::vector<WeaponMount>& mounts,
+                const std::vector<WeaponMove>& moves) {
+  if (!valid_arm_pose(pose, arm)) {
+    return;
+  }
+  const Vector3 hand = position(pose.absolute[arm.grip]);
+  const std::size_t count = std::min(mounts.size(), moves.size());
+  bool found = false;
+  float best_away = kHandAway;
+  float best_shift = -1.0f;
+  Vector3 best_to = hand;
+  for (std::size_t index = 0; index < count; ++index) {
+    float away = 0.0f;
+    Vector3 to{};
+    if (!hand_goal(pose, hand, mounts[index], moves[index], away, to)) {
+      continue;
+    }
+    const float shift = length_of(minus(to, hand));
+    if (!std::isfinite(shift)) {
+      continue;
+    }
+    if (!found || away + 1e-6f < best_away ||
+        (std::fabs(away - best_away) <= 1e-6f && shift > best_shift)) {
+      best_away = away;
+      best_shift = shift;
+      best_to = to;
+      found = true;
+    }
+  }
+  if (!found || !std::isfinite(best_shift) || best_shift <= kMinLength) {
+    return;
+  }
+  ik::Goal goal;
+  std::copy(best_to.begin(), best_to.end(), goal.position);
+  ik::solve(pose, arm, goal);
+}
+
 void leave_weapons_to_joints(const refit::SkinFile& skin, std::vector<PartMoves>& parts) {
-  if (std::none_of(parts.begin(), parts.end(),
-                   [](const PartMoves& part) { return part.whole_body; })) {
+  if (std::none_of(parts.begin(), parts.end(), [&](const PartMoves& part) {
+        return part.whole_body && part.moves.size() == skin.influences.size();
+      })) {
     return;
   }
   std::vector<bool> carried(skin.joints.size());
@@ -315,16 +584,23 @@ void leave_weapons_to_joints(const refit::SkinFile& skin, std::vector<PartMoves>
     const refit::Influence& influence = skin.influences[vertex];
     float all = 0.0f;
     float held = 0.0f;
+    bool valid = true;
     for (std::size_t k = 0; k < influence.joints.size(); ++k) {
-      all += influence.weights[k];
+      const float weight = influence.weights[k];
+      if (!std::isfinite(weight) || weight < 0.0f) {
+        valid = false;
+        break;
+      }
+      all += weight;
       if (influence.joints[k] < carried.size() && carried[influence.joints[k]]) {
-        held += influence.weights[k];
+        held += weight;
       }
     }
-    if (held > 0.0f) {
+    if (valid && all > 0.0f && std::isfinite(all) && held > 0.0f && std::isfinite(held)) {
+      const float keep = 1.0f - std::clamp(held / all, 0.0f, 1.0f);
       for (PartMoves& part : parts) {
-        if (part.whole_body) {
-          part.moves[vertex] = moved({}, part.moves[vertex], 1.0f - held / all);
+        if (part.whole_body && part.moves.size() == skin.influences.size()) {
+          part.moves[vertex] = moved({}, part.moves[vertex], keep);
         }
       }
     }

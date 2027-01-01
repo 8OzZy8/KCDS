@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -527,4 +528,293 @@ KCD2S_TEST(weapon_fit, a_hand_at_the_hilt_goes_with_it_and_one_away_stays) {
     return mount.held_at == std::vector<int>{2, 3};
   });
   KCD2S_CHECK(on_hilt);
+}
+
+KCD2S_TEST(weapon_fit, mismatched_part_moves_size_is_skipped_safely) {
+  refit::SkinFile skin;
+  skin.joints = {{"Spine", -1, {}}, {"LeftWeaponSheath", 0, {}}};
+  skin.influences = {{{1}, {1.0f}}, {{0, 1}, {0.5f, 0.5f}}};
+  const Vector3 move{0.04f, 0.02f, 0.0f};
+  std::vector<shape::PartMoves> parts(2);
+  parts[0].moves.assign(skin.influences.size(), move);
+  parts[0].whole_body = true;
+  parts[1].moves.assign(1, move);
+  parts[1].whole_body = true;
+  shape::leave_weapons_to_joints(skin, parts);
+  KCD2S_CHECK(parts[0].moves[0] == Vector3{});
+  KCD2S_CHECK(near(parts[0].moves[1], {0.02f, 0.01f, 0.0f}));
+  KCD2S_CHECK(parts[1].moves.size() == 1);
+  KCD2S_CHECK(parts[1].moves[0] == move);
+}
+
+KCD2S_TEST(weapon_fit, zero_or_non_finite_weights_in_leave_weapons_to_joints) {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  refit::SkinFile skin;
+  skin.joints = {{"Spine", -1, {}}, {"LeftWeaponSheath", 0, {}}};
+  skin.influences = {{{0, 1}, {0.0f, 0.0f}},
+                     {{0, 1}, {nan, 1.0f}},
+                     {{0, 1}, {inf, 1.0f}},
+                     {{0, 1}, {-0.5f, 1.0f}}};
+  const Vector3 move{0.04f, 0.02f, 0.0f};
+  std::vector<shape::PartMoves> parts(1);
+  parts[0].moves.assign(skin.influences.size(), move);
+  parts[0].whole_body = true;
+  shape::leave_weapons_to_joints(skin, parts);
+  for (const Vector3& result : parts[0].moves) {
+    KCD2S_CHECK(result == move);
+  }
+}
+
+KCD2S_TEST(weapon_fit, blend_stops_at_shorter_weights_size_and_skips_non_finite) {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  shape::WeaponMount mount{};
+  mount.ways = {{{0.1f, 0.0f, 0.0f}, {0.0f, 0.01f, 0.0f}},
+                {{0.2f, 0.0f, 0.0f}, {0.0f, 0.02f, 0.0f}},
+                {{0.4f, 0.0f, 0.0f}, {0.0f, 0.04f, 0.0f}}};
+  mount.blend({0.5f});
+  KCD2S_CHECK(near(mount.way.by, {0.05f, 0.0f, 0.0f}));
+  KCD2S_CHECK(near(mount.way.turn, {0.0f, 0.005f, 0.0f}));
+  mount.blend({0.5f, nan, inf});
+  KCD2S_CHECK(near(mount.way.by, {0.05f, 0.0f, 0.0f}));
+  KCD2S_CHECK(near(mount.way.turn, {0.0f, 0.005f, 0.0f}));
+}
+
+KCD2S_TEST(weapon_fit, weapon_mounts_guards_bad_pose_and_bad_parent) {
+  const auto parts = shape::weapon_parts({growth("body", 0.3f)});
+  const auto lookup = [](const char*) { return 0; };
+  const ik::QuatT identity{{0, 0, 0, 1}, {0, 0, 1}};
+  const auto rest = [&](int) { return &identity; };
+  KCD2S_CHECK(shape::weapon_mounts({}, parts, lookup, rest).empty());
+  Body body(false);
+  ik::Pose negative = body.pose();
+  negative.count = -3;
+  KCD2S_CHECK(shape::weapon_mounts(negative, parts, lookup, rest).empty());
+  ik::Pose null_parents = body.pose();
+  null_parents.parents = nullptr;
+  KCD2S_CHECK(shape::weapon_mounts(null_parents, parts, lookup, rest).empty());
+  body.parents[2] = 999;
+  const auto mounts = body.mounts(parts);
+  for (const auto& mount : mounts) {
+    for (const int root : mount.roots) {
+      KCD2S_CHECK(root >= 0 && root < body.pose().count);
+    }
+  }
+}
+
+KCD2S_TEST(weapon_fit, non_finite_transforms_and_coords_are_rejected) {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  const auto parts = shape::weapon_parts({growth("body", 0.3f)});
+  Body body(false);
+  const ik::QuatT bad_spine{{0, 0, 0, 1}, {nan, 0, 1}};
+  const auto mounts_bad_bind = shape::weapon_mounts(
+      body.pose(), parts,
+      [&](const char* name) {
+        const auto found = std::find(body.names.begin(), body.names.end(), name);
+        return found == body.names.end() ? -1 : int(found - body.names.begin());
+      },
+      [&](int joint) { return joint == 0 ? &bad_spine : nullptr; });
+  KCD2S_CHECK(mounts_bad_bind.empty());
+  body.absolute[2].t[0] = inf;
+  const auto mounts_bad_pose = body.mounts(parts);
+  for (const auto& mount : mounts_bad_pose) {
+    for (const auto& way : mount.ways) {
+      KCD2S_CHECK(std::isfinite(way.by[0]) && std::isfinite(way.by[1]) && std::isfinite(way.by[2]));
+      KCD2S_CHECK(std::isfinite(way.turn[0]) && std::isfinite(way.turn[1]) &&
+                  std::isfinite(way.turn[2]));
+    }
+  }
+  shape::ShapeFile file;
+  file.middle = {0.8f, 0.0f, 1.5f, 0.0f};
+  shape::FilePart part;
+  part.growth = shape::Line{1.0f, 1.0f, {0.3f}};
+  part.moves = shape::Grid{{0.0f, 0.0f, 0.0f}, 1.0f, {1, 1, 1}, {100, 0, 0}};
+  KCD2S_CHECK(shape::weapon_move(file, part, {nan, 0.2f, 1.0f}) == Vector3{});
+  KCD2S_CHECK(shape::weapon_move(file, part, {0.2f, inf, 1.0f}) == Vector3{});
+  auto nan_mount = Body(false).mounts(parts).front();
+  nan_mount.way.by = {nan, 0.0f, 0.0f};
+  Body untouched(false);
+  const auto before = untouched.absolute;
+  auto pose = untouched.pose();
+  nan_mount.apply(pose);
+  for (std::size_t i = 0; i < untouched.absolute.size(); ++i) {
+    KCD2S_CHECK(near(position(untouched.absolute[i]), position(before[i])));
+  }
+}
+
+KCD2S_TEST(weapon_fit, off_trunk_guards_zero_span_and_non_finite_inputs) {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  KCD2S_CHECK(
+      near(shape::off_trunk({1.0f, 0.2f, 1.0f, 0.5f}, {0.3f, 0.4f, 1.2f}), {0.3f, 0.2f, 0.0f}));
+  KCD2S_CHECK(shape::off_trunk({1.0f, 0.2f, 1.5f, 0.5f}, {nan, 0.4f, 1.2f}) == Vector3{});
+  KCD2S_CHECK(shape::off_trunk({1.0f, 0.2f, 1.5f, 0.5f}, {0.3f, inf, 1.2f}) == Vector3{});
+  KCD2S_CHECK(shape::off_trunk({nan, 0.2f, 1.5f, 0.5f}, {0.3f, 0.4f, 1.2f}) == Vector3{});
+}
+
+KCD2S_TEST(weapon_fit, near_zero_displacement_does_not_overflow_to_nan) {
+  const auto parts = shape::weapon_parts({growth("tiny", 1e-38f, 0.0f)});
+  Body body(false);
+  for (const auto& mount : body.mounts(parts)) {
+    for (const auto& way : mount.ways) {
+      KCD2S_CHECK(std::isfinite(way.by[0]) && std::isfinite(way.by[1]) && std::isfinite(way.by[2]));
+      KCD2S_CHECK(std::isfinite(way.turn[0]) && std::isfinite(way.turn[1]) &&
+                  std::isfinite(way.turn[2]));
+    }
+  }
+  // Valid Hips rest pose + small displacement exercises the clothes_move `further / own` path.
+  Body with_hips(false);
+  with_hips.add("Hips", 0, {{0, 0, 0, 1}, {0, 0, 0.3f}});
+  const ik::QuatT hips_rest{{0, 0, 0, 1}, {0, 0, 1.3f}};
+  const auto small_parts = shape::weapon_parts({growth("small", 1e-4f, 0.0f)});
+  const auto small_mounts = shape::weapon_mounts(
+      with_hips.pose(), small_parts,
+      [&](const char* name) {
+        const auto found = std::find(with_hips.names.begin(), with_hips.names.end(), name);
+        return found == with_hips.names.end() ? -1 : int(found - with_hips.names.begin());
+      },
+      [&](int joint) -> const ik::QuatT* {
+        if (joint == 0) {
+          return &with_hips.spine;
+        }
+        return with_hips.names[std::size_t(joint)] == "Hips" ? &hips_rest : nullptr;
+      });
+  KCD2S_CHECK(!small_mounts.empty());
+  for (const auto& mount : small_mounts) {
+    for (const auto& way : mount.ways) {
+      KCD2S_CHECK(std::isfinite(way.by[0]) && std::isfinite(way.by[1]) && std::isfinite(way.by[2]));
+      KCD2S_CHECK(std::isfinite(way.turn[0]) && std::isfinite(way.turn[1]) &&
+                  std::isfinite(way.turn[2]));
+    }
+  }
+  // Very small step preserves endpoint-extension contract via double normalization.
+  shape::ShapeFile tiny_step_file;
+  tiny_step_file.middle = {0.8f, 0.0f, 1.5f, 0.0f};
+  shape::FilePart tiny_step_part;
+  tiny_step_part.growth = shape::Line{-10.0f, 2e-38f, {0.3f}};
+  const Vector3 ext_move = shape::weapon_move(tiny_step_file, tiny_step_part, {0.2f, 0.0f, 1.0f});
+  KCD2S_CHECK(std::isfinite(ext_move[0]) && ext_move[0] > 0.05f);
+}
+
+KCD2S_TEST(weapon_fit, bring_hand_skips_zero_displacement_and_invalid_arm) {
+  // Extended arm whose hand lies directly on the rotation pivot: rotation-only move leaves the
+  // arm straight without bending.
+  std::vector<std::uint16_t> parents{ik::kNoParent, 0, 1, 2, ik::kNoParent};
+  std::vector<ik::QuatT> abs{{{0, 0, 0, 1}, {0.0f, 0.0f, 1.6f}},
+                             {{0, 0, 0, 1}, {0.0f, 0.0f, 1.3f}},
+                             {{0, 0, 0, 1}, {0.0f, 0.0f, 1.0f}},
+                             {{0, 0, 0, 1}, {0.0f, 0.0f, 0.7f}},
+                             {{0, 0, 0, 1}, {0.0f, 0.0f, 0.7f}}};
+  std::vector<ik::QuatT> rel = abs;
+  for (int joint : {1, 2, 3}) {
+    rel[joint] = ik::relative_to(abs[parents[joint]], abs[joint]);
+  }
+  ik::Pose pose{rel.data(), abs.data(), parents.data(), int(parents.size())};
+  ik::Chain arm;
+  KCD2S_CHECK(ik::find_chain(pose.parents, pose.count, 1, 2, 3, arm));
+  const auto before = abs;
+  shape::WeaponMount mount{};
+  mount.held_at = {4};
+  shape::WeaponMove pivot_turn;
+  pivot_turn.pivot = {0.0f, 0.0f, 0.7f};
+  pivot_turn.turn = {std::sin(0.2f), 0.0f, 0.0f, std::cos(0.2f)};
+  shape::bring_hand(pose, arm, mount, pivot_turn);
+  for (std::size_t i = 0; i < abs.size(); ++i) {
+    KCD2S_CHECK(near(position(abs[i]), position(before[i])));
+  }
+  // Non-finite forearm transform is rejected safely without writing NaN to the hand.
+  shape::WeaponMove shift_move;
+  shift_move.by = {0.0f, -0.05f, 0.0f};
+  abs[2].t[0] = std::numeric_limits<float>::quiet_NaN();
+  shape::bring_hand(pose, arm, mount, shift_move);
+  KCD2S_CHECK(near(position(abs[3]), position(before[3])));
+  shape::bring_hand(pose, arm, std::vector<shape::WeaponMount>{mount},
+                    std::vector<shape::WeaponMove>{shift_move});
+  KCD2S_CHECK(near(position(abs[3]), position(before[3])));
+}
+
+KCD2S_TEST(weapon_fit, nonzero_rotation_with_cancelling_translation_is_applied) {
+  Body body(false);
+  auto pose = body.pose();
+  const auto before = body.absolute;
+  shape::WeaponMount mount{};
+  mount.body = 0;
+  mount.pivot = 2;
+  mount.roots = {2};
+  mount.carried = {2, 3, 4};
+  mount.held_at = {3};
+  mount.ways = {{{0.0f, 0.05f, 0.0f}, {0.1f, 0.0f, 0.0f}},
+                {{0.0f, -0.05f, 0.0f}, {0.0f, 0.0f, 0.0f}}};
+  mount.blend({1.0f, 1.0f});
+  KCD2S_CHECK(near(mount.way.by, {}));
+  KCD2S_CHECK(length_of(mount.way.turn) > 0.05f);
+  const shape::WeaponMove move = mount.apply(pose);
+  KCD2S_CHECK(length_of(minus(position(body.absolute[4]), position(before[4]))) > 0.01f);
+  KCD2S_CHECK(std::fabs(move.turn[3]) < 0.9999f);
+  // Hand near the rotating tip must still move even though move.by is zero.
+  const Vector3 hand_start = position(body.absolute[4]);
+  std::vector<std::uint16_t> parents{ik::kNoParent, 0, 1, 2, ik::kNoParent};
+  std::vector<ik::QuatT> abs{
+      {{0, 0, 0, 1}, {hand_start[0], hand_start[1] + 0.2f, hand_start[2] + 0.5f}},
+      {{0, 0, 0, 1}, {hand_start[0] + 0.2f, hand_start[1] + 0.2f, hand_start[2] + 0.3f}},
+      {{0, 0, 0, 1}, {hand_start[0], hand_start[1], hand_start[2] + 0.1f}},
+      {{0, 0, 0, 1}, {hand_start[0], hand_start[1], hand_start[2]}},
+      {{0, 0, 0, 1}, {hand_start[0], hand_start[1], hand_start[2]}}};
+  std::vector<ik::QuatT> rel = abs;
+  for (int joint : {1, 2, 3}) {
+    rel[joint] = ik::relative_to(abs[parents[joint]], abs[joint]);
+  }
+  ik::Pose arm_pose{rel.data(), abs.data(), parents.data(), int(parents.size())};
+  ik::Chain arm;
+  KCD2S_CHECK(ik::find_chain(arm_pose.parents, arm_pose.count, 1, 2, 3, arm));
+  shape::WeaponMount hand_mount{};
+  hand_mount.held_at = {4};
+  shape::WeaponMove pure_turn;
+  pure_turn.pivot = {hand_start[0], hand_start[1], hand_start[2] + 0.2f};
+  const float half = 0.15f;
+  pure_turn.turn = {std::sin(half), 0.0f, 0.0f, std::cos(half)};
+  shape::bring_hand(arm_pose, arm, hand_mount, pure_turn);
+  KCD2S_CHECK(length_of(minus(position(abs[3]), hand_start)) > 0.01f);
+}
+
+KCD2S_TEST(weapon_fit, multi_mount_hand_follow_uses_original_hand_without_compounding) {
+  const auto solve_order = [&](bool reverse) {
+    std::vector<std::uint16_t> parents{ik::kNoParent, 0, 1, 2, ik::kNoParent, ik::kNoParent};
+    const Vector3 hand{0.0f, 0.0f, 1.0f};
+    std::vector<ik::QuatT> abs{
+        {{0, 0, 0, 1}, {0.0f, 0.2f, 1.5f}},   {{0, 0, 0, 1}, {0.2f, 0.2f, 1.3f}},
+        {{0, 0, 0, 1}, {0.0f, 0.0f, 1.1f}},   {{0, 0, 0, 1}, {hand[0], hand[1], hand[2]}},
+        {{0, 0, 0, 1}, {0.0f, -0.04f, 1.0f}}, {{0, 0, 0, 1}, {0.10f, -0.05f, 1.0f}}};
+    std::vector<ik::QuatT> rel = abs;
+    for (int joint : {1, 2, 3}) {
+      rel[joint] = ik::relative_to(abs[parents[joint]], abs[joint]);
+    }
+    ik::Pose pose{rel.data(), abs.data(), parents.data(), int(parents.size())};
+    ik::Chain arm;
+    KCD2S_CHECK(ik::find_chain(pose.parents, pose.count, 1, 2, 3, arm));
+    shape::WeaponMount closer{};
+    closer.held_at = {4};
+    shape::WeaponMove closer_move;
+    closer_move.by = {0.0f, -0.04f, 0.0f};
+    shape::WeaponMount farther{};
+    farther.held_at = {5};
+    shape::WeaponMove farther_move;
+    farther_move.by = {0.0f, -0.05f, 0.0f};
+    std::vector<shape::WeaponMount> mounts{closer, farther};
+    std::vector<shape::WeaponMove> moves{closer_move, farther_move};
+    if (reverse) {
+      std::reverse(mounts.begin(), mounts.end());
+      std::reverse(moves.begin(), moves.end());
+    }
+    shape::bring_hand(pose, arm, mounts, moves);
+    return position(abs[3]);
+  };
+  const Vector3 forward = solve_order(false);
+  const Vector3 backward = solve_order(true);
+  // Moves by the single closer mount (-0.04f) rather than compounding both mounts (-0.09f), and
+  // gives the same result regardless of mount order.
+  KCD2S_CHECK(near(forward, {0.0f, -0.04f, 1.0f}));
+  KCD2S_CHECK(near(forward, backward));
 }

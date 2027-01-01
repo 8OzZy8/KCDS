@@ -229,24 +229,38 @@ bool read_part(const json::Value& value, const LimbNumbers& numbers,
 }
 
 // The value at `place`, counted in steps from the first.
-float value_at(const std::vector<float>& values, float place) {
-  const float last = float(values.size() - 1);
-  const float held = std::clamp(place, 0.0f, last);
-  const auto low = std::size_t(held);
+float value_at(const std::vector<float>& values, double place) {
+  if (values.empty() || !std::isfinite(place)) {
+    return 0.0f;
+  }
+  const double last = static_cast<double>(values.size() - 1);
+  const double held = std::clamp(place, 0.0, last);
+  const auto low = static_cast<std::size_t>(held);
   const std::size_t high = std::min(low + 1, values.size() - 1);
-  return values[low] + (values[high] - values[low]) * (held - float(low));
+  return values[low] +
+         (values[high] - values[low]) * static_cast<float>(held - static_cast<double>(low));
 }
 
 Vector3 move_in(const Grid& grid, const Vector3& place) {
+  if (grid.size[0] == 0 || grid.size[1] == 0 || grid.size[2] == 0 ||
+      !(grid.step > 0.0f && std::isfinite(grid.step)) || !std::isfinite(place[0]) ||
+      !std::isfinite(place[1]) || !std::isfinite(place[2]) || !std::isfinite(grid.from[0]) ||
+      !std::isfinite(grid.from[1]) || !std::isfinite(grid.from[2])) {
+    return {};
+  }
   std::array<std::size_t, 3> low{};
   std::array<std::size_t, 3> high{};
   std::array<float, 3> share{};
   for (std::size_t axis = 0; axis < 3; ++axis) {
-    const float steps =
-        std::clamp((place[axis] - grid.from[axis]) / grid.step, 0.0f, float(grid.size[axis] - 1));
-    low[axis] = std::size_t(steps);
+    const double raw = (static_cast<double>(place[axis]) - static_cast<double>(grid.from[axis])) /
+                       static_cast<double>(grid.step);
+    if (!std::isfinite(raw)) {
+      return {};
+    }
+    const double steps = std::clamp(raw, 0.0, static_cast<double>(grid.size[axis] - 1));
+    low[axis] = static_cast<std::size_t>(steps);
     high[axis] = std::min(low[axis] + 1, grid.size[axis] - 1);
-    share[axis] = steps - float(low[axis]);
+    share[axis] = static_cast<float>(steps - static_cast<double>(low[axis]));
   }
   Vector3 move{};
   for (unsigned corner = 0; corner < 8; ++corner) {
@@ -258,8 +272,12 @@ Vector3 move_in(const Grid& grid, const Vector3& place) {
       weight *= upper ? share[axis] : 1.0f - share[axis];
     }
     const std::size_t point = (at[2] * grid.size[1] + at[1]) * grid.size[0] + at[0];
+    const std::size_t base = point * 3;
+    if (base + 2 >= grid.data.size()) {
+      return {};
+    }
     for (std::size_t axis = 0; axis < 3; ++axis) {
-      move[axis] += weight * float(grid.data[point * 3 + axis]) * kGridUnit;
+      move[axis] += weight * float(grid.data[base + axis]) * kGridUnit;
     }
   }
   return move;
@@ -285,8 +303,12 @@ void add_trunk_move(const FilePart& part, const Vector3& place, const Vector3& o
                     bool hangs, float weight, Vector3& move) {
   if (part.growth) {
     const Line& line = *part.growth;
-    move =
-        moved(move, off_middle, weight * value_at(line.values, (place[2] - line.from) / line.step));
+    if (line.step > 0.0f && std::isfinite(line.step) && std::isfinite(line.from) &&
+        std::isfinite(place[2])) {
+      const double step = (static_cast<double>(place[2]) - static_cast<double>(line.from)) /
+                          static_cast<double>(line.step);
+      move = moved(move, off_middle, weight * value_at(line.values, step));
+    }
   }
   add_move(hangs && part.hanging ? part.hanging : part.moves, place, weight, move);
 }
@@ -458,8 +480,22 @@ bool parse_shape_file(const std::vector<std::uint8_t>& bytes, ShapeFile& file, s
 }
 
 Vector3 off_trunk(const std::array<float, 4>& middle, const Vector3& place) {
-  const float up = std::clamp((place[2] - middle[0]) / (middle[2] - middle[0]), 0.0f, 1.0f);
-  return {place[0], place[1] - (middle[1] + (middle[3] - middle[1]) * up), 0.0f};
+  if (!std::isfinite(place[0]) || !std::isfinite(place[1]) || !std::isfinite(place[2]) ||
+      !std::isfinite(middle[0]) || !std::isfinite(middle[1]) || !std::isfinite(middle[2]) ||
+      !std::isfinite(middle[3])) {
+    return {};
+  }
+  const float span = middle[2] - middle[0];
+  float up = 0.0f;
+  if (span > 0.0f && std::isfinite(span)) {
+    const float raw = (place[2] - middle[0]) / span;
+    up = std::isfinite(raw) ? std::clamp(raw, 0.0f, 1.0f) : 0.0f;
+  }
+  const float result_y = place[1] - (middle[1] + (middle[3] - middle[1]) * up);
+  if (!std::isfinite(result_y)) {
+    return {};
+  }
+  return {place[0], result_y, 0.0f};
 }
 
 namespace {
@@ -481,7 +517,8 @@ float leg_under(const ShapeFile& file, const FilePart& part, const Vector3& plac
     float along = 0.0f;
     const Vector3 way = off_limb(file.limbs[number], place, along);
     const float distance = length_of(way);
-    if (file.limbs[number].leg && along >= 0.0f && along <= 1.0f && distance < nearest) {
+    if (file.limbs[number].leg && std::isfinite(along) && along >= 0.0f && along <= 1.0f &&
+        std::isfinite(distance) && distance < nearest) {
       nearest = distance;
       along_leg = along;
       leg = number;
@@ -507,6 +544,9 @@ float leg_under(const ShapeFile& file, const FilePart& part, const Vector3& plac
 }  // namespace
 
 Vector3 weapon_move(const ShapeFile& file, const FilePart& part, const Vector3& place) {
+  if (!std::isfinite(place[0]) || !std::isfinite(place[1]) || !std::isfinite(place[2])) {
+    return {};
+  }
   const Vector3 off = off_trunk(file.middle, place);
   Vector3 out{};
   add_direction(off, 1.0f, out);
@@ -519,6 +559,9 @@ Vector3 weapon_move(const ShapeFile& file, const FilePart& part, const Vector3& 
   float distance = reach(false);
   if (part.hanging) {
     distance = std::max(distance, reach(true));
+  }
+  if (!std::isfinite(distance)) {
+    return {};
   }
   // A skirt is kept over legs that grow more than it does (keep_over_body).
   if (distance > 0.0f) {

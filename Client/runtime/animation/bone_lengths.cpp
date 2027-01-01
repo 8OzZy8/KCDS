@@ -1,11 +1,13 @@
 #include "bone_lengths.hpp"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
 #include <new>
 #include <unordered_map>
+#include <vector>
 
 #include "../appearance/shape/weapon_fit.hpp"
 #include "../core/natives.hpp"
@@ -83,15 +85,20 @@ class LengthModifier {
     pose.absolute = reinterpret_cast<hand_ik::QuatT*>(offset + buffer);
     pose.parents = parents_.data();
     pose.count = int(parents_.size());
+    if (pose.count <= 0) {
+      return false;
+    }
     update(skeleton, pose);
     if (!stretches_.empty()) {
       bone_stretch::apply(pose, stretches_);
     }
+    std::vector<shape::WeaponMove> moves;
+    moves.reserve(mounts_.size());
     for (const auto& mount : mounts_) {
-      const auto by = mount.apply(pose);
-      for (const auto& arm : arms_) {
-        shape::bring_hand(pose, arm, mount, by);
-      }
+      moves.push_back(mount.apply(pose));
+    }
+    for (const auto& arm : arms_) {
+      shape::bring_hand(pose, arm, mounts_, moves);
     }
     return !stretches_.empty() || !mounts_.empty();
   }
@@ -116,9 +123,15 @@ class LengthModifier {
       next = changes_;
     }
     stretches_.clear();
+    if (!next) {
+      mounts_.clear();
+      arms_.clear();
+      applied_ = nullptr;
+      return;
+    }
     for (const auto& [name, share] : next->lengths) {
       const int joint = joint_id(skeleton, name);
-      if (joint >= 0) {
+      if (joint >= 0 && std::isfinite(share)) {
         stretches_.push_back({joint, share});
       }
     }
@@ -180,6 +193,9 @@ class LengthModifier {
     parents_.clear();
     joint_ids_.clear();
     applied_.reset();
+    stretches_.clear();
+    mounts_.clear();
+    arms_.clear();
     const auto joints = read<const char*>(skeleton, kSkeletonJoints);
     if (!joints) {
       return false;

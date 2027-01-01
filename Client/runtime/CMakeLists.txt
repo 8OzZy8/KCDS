@@ -320,6 +320,11 @@ if(WIN32 AND KCD2S_BUILD_TESTS)
     SOURCES animation/quiver_place_test.cpp)
   kcd2s_add_test(NAME runtime.feet_lock_holds TARGET test_runtime_feet_lock_holds
     SOURCES animation/feet_lock_holds_test.cpp)
+  kcd2s_add_test(NAME runtime.bone_lengths TARGET test_runtime_bone_lengths
+    SOURCES animation/bone_lengths_test.cpp
+            appearance/shape/shape_layers.cpp appearance/shape/weapon_fit.cpp
+            appearance/shape/shape_file.cpp appearance/shape/step_room.cpp
+    LIBS kcds::launcher kcd2s::integration)
   kcd2s_add_test(NAME runtime.pe_sections TARGET test_runtime_pe_sections
     SOURCES core/pe_sections_test.cpp)
   kcd2s_add_test(NAME runtime.game_layouts TARGET test_runtime_game_layouts

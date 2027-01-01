@@ -66,6 +66,11 @@ struct WeaponMount {
 void bring_hand(animation::hand_ik::Pose& pose, const animation::hand_ik::Chain& arm,
                 const WeaponMount& mount, const WeaponMove& move);
 
+// Evaluates all applied mounts against the original hand position and performs at most one IK
+// solve per arm for the closest eligible mount.
+void bring_hand(animation::hand_ik::Pose& pose, const animation::hand_ik::Chain& arm,
+                const std::vector<WeaponMount>& mounts, const std::vector<WeaponMove>& moves);
+
 // Once per skeleton and set of layers. Parents precede children in the pose.
 std::vector<WeaponMount> weapon_mounts(
     const animation::hand_ik::Pose& pose, const WeaponParts& parts,
