@@ -13,8 +13,6 @@ namespace {
 
 // The longest side of a thing, metres.
 constexpr float kLargest = 0.4f;
-// The joints of simulated cloth, which the simulation moves.
-constexpr const char* kClothJoint = "vcloth_joint";
 // The joint the neck and the arms begin at. What hangs from there up, such as a braid or the tail
 // of a hood, bends with what it lies on.
 constexpr const char* kTopOfTrunk = "Spine4";

@@ -7,6 +7,7 @@
 
 #include "../cut/skin_rewrite.hpp"
 #include "over_body.hpp"
+#include "step_room.hpp"
 
 namespace kcds::runtime::appearance::shape {
 namespace {
@@ -119,6 +120,7 @@ ShapedSkin shaped_skin(const std::vector<std::uint8_t>& original, const std::vec
   std::vector<PartMoves> parts = parts_of(skin, surface, layers, path);
   if (is_clothing(path)) {
     keep_over(bodies, layers, surface, parts);
+    make_room_for_steps(skin, parts);
   }
   for (PartMoves& part : parts) {
     if (part.hung) {

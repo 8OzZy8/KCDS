@@ -16,6 +16,9 @@
 
 namespace kcds::runtime::appearance::shape {
 
+// What the joints of simulated cloth are called, which the simulation moves.
+inline constexpr const char* kClothJoint = "vcloth_joint";
+
 struct HungThings {
   // The vertices of one thing, each with the share of it that follows the thing's own joints. The
   // rest follows the body's: the upper end of a strap stays at the belt.

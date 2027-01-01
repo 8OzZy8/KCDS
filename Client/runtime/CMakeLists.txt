@@ -82,6 +82,7 @@ if(KCD2S_BUILD_TESTS)
             appearance/shape/tests/shape_file_test.cpp appearance/shape/shape_file.cpp
             appearance/shape/tests/over_body_test.cpp appearance/shape/over_body.cpp
             appearance/shape/tests/hung_things_test.cpp appearance/shape/hung_things.cpp
+            appearance/shape/tests/step_room_test.cpp appearance/shape/step_room.cpp
     LIBS kcds::launcher kcd2s::integration)
   kcd2s_add_test(NAME runtime.distance_lod TARGET test_runtime_distance_lod
     SOURCES replicas/distance_lod_policy_test.cpp)
@@ -1013,6 +1014,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            appearance/shape/hung_things.cpp
                                            appearance/shape/over_body.cpp
                                            appearance/shape/shaped_skin.cpp
+                                           appearance/shape/step_room.cpp
                                            appearance/shape/worn_shape.cpp
                                            appearance/refit/skin_file.cpp
                                            appearance/refit/body_fit.cpp
