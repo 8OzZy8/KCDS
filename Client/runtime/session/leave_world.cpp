@@ -8,6 +8,7 @@
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
 #include "../gizmos/gizmos.hpp"
+#include "../hud/held_settings.hpp"
 #include "../lockpicking/lockpicking.hpp"
 #include "../markers/blips.hpp"
 #include "../npcs/native_npcs.hpp"
@@ -103,6 +104,8 @@ void leave_world_if_requested() {
       client->disconnect();
     }
   }
+  kcds::runtime::hud::held_settings::set_hidden({});
+  kcds::runtime::hud::held_settings::release_all();
   // A server's pages end here: its resource runtime lives on until the next join.
   kcds::web::destroy_resource_views();
   kcds::runtime::web::forget_loading_page();

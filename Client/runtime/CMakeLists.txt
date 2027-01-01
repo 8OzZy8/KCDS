@@ -343,6 +343,8 @@ if(WIN32 AND KCD2S_BUILD_TESTS)
     LIBS kcds::launcher kcd2s::integration)
   kcd2s_add_test(NAME runtime.pe_sections TARGET test_runtime_pe_sections
     SOURCES core/pe_sections_test.cpp)
+  kcd2s_add_test(NAME runtime.int_variable TARGET test_runtime_int_variable
+    SOURCES core/int_variable_test.cpp)
   kcd2s_add_test(NAME runtime.game_layouts TARGET test_runtime_game_layouts
     SOURCES core/game_layouts_test.cpp)
   kcd2s_add_test(NAME runtime.body_state TARGET test_runtime_body_state
@@ -963,7 +965,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            lobby/lobby.cpp)
   # The game's HUD for client resources (hud).
     target_sources(kcd2s-game-client PRIVATE hud/engine_script.cpp hud/resource_hud.cpp
-                                           hud/speaker_name.cpp
+                                           hud/held_settings.cpp
                                            hud/monologue.cpp hud/story_cutscenes.cpp
                                            hud/character_stats/character_stats.cpp)
   # The server's conversations in the game's own dialogue list (dialogue).

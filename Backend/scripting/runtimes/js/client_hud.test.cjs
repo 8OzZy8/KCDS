@@ -118,6 +118,16 @@ test('SpeakerName goes to the game client as its own part while any resource hid
   assert.deepEqual(sent.at(-1).elements, []);
 });
 
+test('CombatDirections is held apart from the melee star, whose lock stays', () => {
+  const { facade, sent } = setup();
+  assert.equal(facade.setHudPart('CombatDirections', false), true);
+  assert.deepEqual(sent.at(-1).elements, ['CombatDirections']);
+  assert.equal(facade.hudPartShown('CombatDirections'), false);
+  assert.equal(facade.hudPartShown('CombatCursorCross'), true);
+  facade.setHudPart('CombatDirections', true);
+  assert.deepEqual(sent.at(-1).elements, []);
+});
+
 test("'rangedOnly' shows an element only while the local player aims", () => {
   const { hud, facade, shop, sent } = setup();
   assert.equal(facade.setHudPart('CursorCross', 'rangedOnly'), true);

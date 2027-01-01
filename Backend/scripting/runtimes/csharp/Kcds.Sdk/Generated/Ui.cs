@@ -476,8 +476,11 @@ public static class Hud
     /// own in a fight, so a fight does not tell how hurt the other one is, and SpeakerName (since
     /// 1.3.1): the speaker's name before the subtitles, the game's own setting "Speaker name", held off
     /// while hidden; the player cannot turn it back on in the game's settings meanwhile, and gets their
-    /// own choice back when no resource hides it any more or they leave the server. An element stays
-    /// hidden while any resource hides it. 'rangedOnly' shows it only while the local player aims
+    /// own choice back when no resource hides it any more or they leave the server, and
+    /// CombatDirections: the directions of the melee combat star and the signs of a perfect block and a
+    /// riposte, as in the game's own hardcore mode, so players read a blow from the bodies; the lock on
+    /// an opponent works as before, and CombatCursorCross hides the whole star instead. An element
+    /// stays hidden while any resource hides it. 'rangedOnly' shows it only while the local player aims
     /// (LocalPlayer.aiming: a bow, a crossbow or a gun aimed, or a siege engine worked), as a crosshair
     /// only for ranged weapons; it is hidden otherwise, and also while another resource hides it.
     /// (Client only.)
