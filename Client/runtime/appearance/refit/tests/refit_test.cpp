@@ -7,11 +7,13 @@
 
 #include "../body_fit.hpp"
 #include "../hanging.hpp"
+#include "../../cut/skin_rewrite.hpp"
 #include "../piece_fit.hpp"
 #include "../skin_file.hpp"
 #include "kcd2s/testkit.hpp"
 
 using namespace kcds::runtime::appearance::refit;
+namespace cut = kcds::runtime::appearance::cut;
 
 namespace {
 
@@ -482,6 +484,69 @@ KCD2S_TEST(refit, a_hood_stays_over_the_clothes_under_it) {
       KCD2S_CHECK(std::hypot(over[vertex * 3], over[vertex * 3 + 1]) > 0.142f);
       KCD2S_CHECK(std::hypot(bare[vertex * 3], bare[vertex * 3 + 1]) < 0.135f);
     }
+  }
+}
+
+namespace {
+
+// The skin with all a drawn mesh has: normals, triangles and one material.
+std::vector<std::uint8_t> drawn_skin(const SkinFile& skin,
+                                     const std::vector<std::uint16_t>& triangles) {
+  const std::vector<std::uint8_t> bytes = skin_bytes(skin);
+  std::vector<Chunk> chunks;
+  read_chunks(bytes, chunks);
+  std::vector<cut::FileChunk> drawn;
+  for (const Chunk& chunk : chunks) {
+    const auto from = bytes.begin() + std::ptrdiff_t(chunk.offset);
+    drawn.push_back({chunk.type, 0x800, 0, {from, from + std::ptrdiff_t(chunk.size)}});
+  }
+  const auto stream = [&](std::uint32_t type, std::size_t count, std::size_t size,
+                          const void* data) {
+    std::vector<std::uint8_t> chunk(24 + count * size, 0);
+    put_u32(chunk, 4, type);
+    put_u32(chunk, 8, std::uint32_t(count));
+    put_u32(chunk, 12, std::uint32_t(size));
+    std::memcpy(&chunk[24], data, count * size);
+    drawn.push_back({0x1016, 0x801, 0, chunk});
+  };
+  const std::size_t count = skin.influences.size();
+  stream(1, count, 12, skin.normals.data());
+  stream(5, triangles.size(), 2, triangles.data());
+  drawn.push_back({0x1000, 0x802, 0, std::vector<std::uint8_t>(140, 0)});
+  std::vector<std::uint8_t> material(16 + 36, 0);
+  put_u32(material, 4, 1);
+  put_u32(material, 16 + 4, std::uint32_t(triangles.size()));
+  put_u32(material, 16 + 12, std::uint32_t(count));
+  drawn.push_back({0x1017, 0x800, 0, material});
+  return cut::chunk_file(drawn);
+}
+
+}  // namespace
+
+KCD2S_TEST(refit, the_normals_of_a_piece_turn_with_its_surface) {
+  // An upright square of simulated cloth that faces y. Its lower edge goes out as far as it is
+  // high.
+  SkinFile piece;
+  piece.joints = {{"Root", -1, kIdentity}, {"vcloth_0", 0, kIdentity}};
+  piece.positions = {0, 0, 1, 0.1f, 0, 1, 0, 0, 1.1f, 0.1f, 0, 1.1f};
+  for (int vertex = 0; vertex < 4; ++vertex) {
+    piece.normals.insert(piece.normals.end(), {0, 1, 0});
+    piece.influences.push_back({{1, 0, 0, 0}, {1.0f, 0.0f, 0.0f, 0.0f}});
+  }
+  SimulatedMesh simulated;
+  simulated.before = {{0, 0, 1}, {0.1f, 0, 1}, {0, 0, 1.1f}, {0.1f, 0, 1.1f}};
+  simulated.after = {{0, 0.1f, 1}, {0.1f, 0.1f, 1}, {0, 0, 1.1f}, {0.1f, 0, 1.1f}};
+  const SkinFile body = sphere(0.20f, 24, 48);
+  BodyField field;
+  KCD2S_CHECK(field.build(body, body.joints, body));
+  const std::vector<std::uint8_t> bytes = drawn_skin(piece, {0, 2, 1, 1, 2, 3});
+  SkinFile fitted;
+  KCD2S_CHECK(read_skin(fit_piece(bytes, body.joints, field, FitOptions{}, simulated), fitted));
+  KCD2S_CHECK(fitted.normals.size() == piece.normals.size());
+  for (std::size_t at = 0; at + 2 < fitted.normals.size(); at += 3) {
+    KCD2S_CHECK(std::fabs(fitted.normals[at]) < 1e-2f);
+    KCD2S_CHECK(std::fabs(fitted.normals[at + 1] - std::sqrt(0.5f)) < 1e-2f);
+    KCD2S_CHECK(std::fabs(fitted.normals[at + 2] - std::sqrt(0.5f)) < 1e-2f);
   }
 }
 

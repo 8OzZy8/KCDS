@@ -17,7 +17,8 @@
 //                           ExtToIntMap (0x2006, u16) gives each drawn vertex its number there
 //   cloth data (0x101A)     in the mesh a cloth is simulated with: at its end the links, 12 bytes
 //                           each (two vertex numbers u32 and the square of their distance at rest)
-// Everything else stays byte for byte.
+// The normals and tangents of a drawn mesh turn with its surface (cut/skin_rewrite.hpp
+// placed_skin). Everything else stays byte for byte.
 #pragma once
 
 #include <array>

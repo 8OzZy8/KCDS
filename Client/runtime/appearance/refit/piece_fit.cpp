@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "../../animation/female_retarget.hpp"
+#include "../cut/skin_rewrite.hpp"
 #include "hanging.hpp"
 
 namespace kcds::runtime::appearance::refit {
@@ -233,7 +234,11 @@ std::vector<std::uint8_t> fit_piece(const std::vector<std::uint8_t>& bytes,
       moved[at] = std::lerp(moved[at], skin.positions[at], scabbard[vertex]);
     }
   }
-  std::vector<std::uint8_t> fitted = with_positions(bytes, skin, moved);
+  // What is drawn is lit by its new shape: the folds of his waist would stay as dark patches on
+  // hers.
+  const std::vector<std::uint8_t> turned =
+      options.is_simulated ? std::vector<std::uint8_t>() : cut::placed_skin(bytes, moved);
+  std::vector<std::uint8_t> fitted = with_positions(turned.empty() ? bytes : turned, skin, moved);
   if (fitted.empty()) {
     return {};
   }

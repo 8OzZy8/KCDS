@@ -63,7 +63,7 @@ if(KCD2S_BUILD_TESTS)
   kcd2s_add_test(NAME runtime.refit TARGET test_runtime_refit
     SOURCES appearance/refit/tests/refit_test.cpp appearance/refit/skin_file.cpp
             appearance/refit/body_fit.cpp appearance/refit/piece_fit.cpp
-            appearance/refit/hanging.cpp)
+            appearance/refit/hanging.cpp appearance/cut/skin_rewrite.cpp)
   kcd2s_add_test(NAME runtime.undrawn_parts TARGET test_runtime_undrawn_parts
     SOURCES appearance/refit/tests/undrawn_parts_test.cpp appearance/refit/undrawn_parts.cpp)
   kcd2s_add_test(NAME runtime.mounted_packs TARGET test_runtime_mounted_packs
