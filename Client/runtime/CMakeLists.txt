@@ -88,6 +88,8 @@ if(KCD2S_BUILD_TESTS)
             appearance/shape/tests/shape_file_test.cpp appearance/shape/shape_file.cpp
             appearance/shape/tests/over_body_test.cpp appearance/shape/over_body.cpp
             appearance/shape/tests/hung_things_test.cpp appearance/shape/hung_things.cpp
+            appearance/shape/tests/weapon_fit_test.cpp appearance/shape/weapon_fit.cpp
+            appearance/shape/tests/step_room_test.cpp appearance/shape/step_room.cpp
     LIBS kcds::launcher kcd2s::integration)
   kcd2s_add_test(NAME runtime.distance_lod TARGET test_runtime_distance_lod
     SOURCES replicas/distance_lod_policy_test.cpp)
@@ -326,6 +328,11 @@ if(WIN32 AND KCD2S_BUILD_TESTS)
     SOURCES animation/quiver_place_test.cpp)
   kcd2s_add_test(NAME runtime.feet_lock_holds TARGET test_runtime_feet_lock_holds
     SOURCES animation/feet_lock_holds_test.cpp)
+  kcd2s_add_test(NAME runtime.bone_lengths TARGET test_runtime_bone_lengths
+    SOURCES animation/bone_lengths_test.cpp
+            appearance/shape/shape_layers.cpp appearance/shape/weapon_fit.cpp
+            appearance/shape/shape_file.cpp appearance/shape/step_room.cpp
+    LIBS kcds::launcher kcd2s::integration)
   kcd2s_add_test(NAME runtime.pe_sections TARGET test_runtime_pe_sections
     SOURCES core/pe_sections_test.cpp)
   kcd2s_add_test(NAME runtime.game_layouts TARGET test_runtime_game_layouts
@@ -1021,6 +1028,8 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            appearance/shape/hung_things.cpp
                                            appearance/shape/over_body.cpp
                                            appearance/shape/shaped_skin.cpp
+                                           appearance/shape/weapon_fit.cpp
+                                           appearance/shape/step_room.cpp
                                            appearance/shape/worn_shape.cpp
                                            appearance/refit/skin_file.cpp
                                            appearance/refit/body_fit.cpp
