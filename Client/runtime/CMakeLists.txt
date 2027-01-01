@@ -47,7 +47,8 @@ if(KCD2S_BUILD_TESTS)
   kcd2s_add_test(NAME runtime.package_manifest TARGET test_runtime_package_manifest
     SOURCES dev_tools/launch/tests/package_manifest_test.cpp dev_tools/launch/package_manifest.cpp)
   kcd2s_add_test(NAME runtime.store_copy TARGET test_runtime_store_copy
-    SOURCES dev_tools/launch/tests/store_copy_test.cpp dev_tools/launch/store_copy.cpp)
+    SOURCES dev_tools/launch/tests/store_copy_test.cpp dev_tools/launch/store_copy.cpp
+    LIBS kcds::launcher)
   kcd2s_add_test(NAME runtime.gog_report TARGET test_runtime_gog_report
     SOURCES identity/tests/gog_report_test.cpp identity/gog_report.cpp)
   kcd2s_add_test(NAME runtime.epic_catalog TARGET test_runtime_epic_catalog
@@ -605,7 +606,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                  dev_tools/launch/store_copy.cpp dev_tools/launch/epic_launch.cpp
                  dev_tools/launch/process_watch.cpp)
   kcds_version_info(kcd2s-launch-client "KCD2-Synced game starter" "kcd2s-launch-client.exe" VFT_APP)
-  target_link_libraries(kcd2s-launch-client PRIVATE shell32 ole32)
+  target_link_libraries(kcd2s-launch-client PRIVATE kcds::launcher shell32 ole32 advapi32)
   # Starting Microsoft Store / Xbox app copies through their package (dev_tools/launch/
   # package_launch.hpp). Off by default: without it such a copy is refused with a clear message.
   option(KCDS_MSSTORE_LAUNCH "Start Microsoft Store / Xbox app copies of the game with the client" OFF)

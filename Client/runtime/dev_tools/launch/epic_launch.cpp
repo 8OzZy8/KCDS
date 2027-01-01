@@ -16,6 +16,19 @@
 namespace kcds::runtime::launch {
 namespace {
 
+void log_epic_protocol() {
+  std::wstring command(32768, L'\0');
+  DWORD bytes = static_cast<DWORD>(command.size() * sizeof(wchar_t));
+  const auto status = RegGetValueW(
+      HKEY_CLASSES_ROOT, L"com.epicgames.launcher\\shell\\open\\command", nullptr,
+      RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, nullptr, command.data(), &bytes);
+  if (status == ERROR_SUCCESS) {
+    printf("Registered com.epicgames.launcher command: %ls\n", command.c_str());
+  } else {
+    printf("Cannot read the com.epicgames.launcher command (registry error=%ld)\n", status);
+  }
+}
+
 std::wstring widen(const std::string& utf8) {
   if (utf8.empty()) {
     return {};
@@ -36,11 +49,13 @@ int launch_epic(const EpicIds& ids, const std::wstring& game, const std::wstring
   const std::set<DWORD> before = running_processes(L"KingdomCome.exe");
   const std::wstring uri = widen(epic_launch_uri(ids));
   printf("Starting the game through the Epic Games launcher (%s)\n", ids.app_name.c_str());
+  log_epic_protocol();
   const auto opened = reinterpret_cast<INT_PTR>(
       ShellExecuteW(nullptr, L"open", uri.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+  printf("ShellExecuteW for com.epicgames.launcher returned %lld\n",
+         static_cast<long long>(opened));
   if (opened <= 32) {
-    printf("The Epic Games launcher could not be opened (ShellExecute %lld)\n",
-           static_cast<long long>(opened));
+    printf("The Epic Games launcher could not be opened\n");
     return 5;
   }
   const DWORD pid = wait_for_new_process(before, game_path, kStoreLaunchTimeoutMs);
@@ -54,8 +69,15 @@ int launch_epic(const EpicIds& ids, const std::wstring& game, const std::wstring
                       PROCESS_VM_WRITE | PROCESS_VM_READ | PROCESS_TERMINATE | SYNCHRONIZE,
                   FALSE, pid);
   if (!process) {
-    printf("The game started by the Epic Games launcher could not be opened (PID=%lu error=%lu)\n",
-           pid, GetLastError());
+    const DWORD error = GetLastError();
+    printf("OpenProcess failed for the game started by Epic Games Launcher (PID=%lu error=%lu)\n",
+           pid, error);
+    if (error == ERROR_ACCESS_DENIED) {
+      printf(
+          "Access denied. Epic Games Launcher may be running as Administrator while KCDS "
+          "Launcher is not. Exit Epic Games Launcher from the system tray, disable 'Run as "
+          "administrator' for it and restart both launchers as a standard user.\n");
+    }
     return 1;
   }
   int result = 0;
