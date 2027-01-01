@@ -48,7 +48,8 @@ if(MSVC)
   target_compile_options(kcds_speexdsp_echo PRIVATE /fp:fast /O2 /wd4244 /wd4305)
 endif()
 
-add_library(kcds_voice_engine STATIC voice_engine.cpp spatial.cpp echo_canceller.cpp)
+add_library(kcds_voice_engine STATIC voice_engine.cpp spatial.cpp echo_canceller.cpp
+            lipsync_analyzer.cpp)
 add_library(kcds::voice_engine ALIAS kcds_voice_engine)
 target_include_directories(kcds_voice_engine
   PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -62,6 +63,9 @@ if(KCD2S_BUILD_TESTS)
                  SOURCES tests/voice_engine_test.cpp
                  LIBS kcds::voice_engine)
   target_include_directories(test_voice_engine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  kcd2s_add_test(NAME voice.lipsync_analyzer TARGET test_voice_lipsync_analyzer
+                 SOURCES tests/lipsync_analyzer_test.cpp
+                 LIBS kcds::voice_engine)
   # Explicit bench, never a pass or fail threshold: the numbers go into the issues.
   add_executable(voice_quality_bench bench/voice_quality_bench.cpp)
   target_link_libraries(voice_quality_bench PRIVATE kcds::voice_engine)

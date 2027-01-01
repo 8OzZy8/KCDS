@@ -19,14 +19,17 @@
 #include <thread>
 #include <vector>
 
+#include "../appearance/outfit.hpp"
 #include "../carts/cart_parts.hpp"
 #include "../core/log.hpp"
 #include "../loader_link/payload_link.hpp"
 #include "../hud/hud_calls.hpp"
 #include "../keybinds/bound_keys.hpp"
 #include "../keybinds/keybinds.hpp"
+#include "../knockout/body_state.hpp"
 #include "../local_player/local_body.hpp"
 #include "../physics/line_of_sight.hpp"
+#include "../pose_animation/joint_turns.hpp"
 #include "../props/prop_entity.hpp"
 #include "../replicas/remote.hpp"
 #include "../world/interior.hpp"
@@ -39,6 +42,7 @@
 #include "kcd2s/voice/frame.hpp"
 #include "kcds/voice/voice_engine.hpp"
 #include "voice_indicator.hpp"
+#include "voice_lipsync.hpp"
 
 namespace kcds::runtime::voice {
 namespace {
@@ -51,6 +55,8 @@ namespace integration = kcd2s::integration;
 
 constexpr const char* kTalkAction = "kcds_voice_talk";
 constexpr const char* kTierAction = "kcds_voice_tier";
+// An actor's soul (C_Soul) pointer.
+constexpr std::size_t kActorSoul = 1640;
 
 std::mutex engine_mutex;
 std::unique_ptr<VoiceEngine> engine;
@@ -490,7 +496,7 @@ kcds::voice::TalkerState state_of(const kcds::game_client::Remote& remote) {
     talker.stamina = vitals.values[1] / abilities.maxima[1];
   }
   if (remote.actor && kcds::game_client::native_soul_is_unconscious) {
-    void* soul = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(remote.actor) + 1640);
+    void* soul = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(remote.actor) + kActorSoul);
     talker.unconscious = soul && kcds::game_client::native_soul_is_unconscious(soul);
   }
   return talker;
@@ -660,7 +666,90 @@ void show_on_hud() {
   }
 }
 
+// Live lip-sync's side in the game: a body's character and joints (props/prop_entity.hpp), and
+// its face poses through the joint operator queue.
+class GameMouths final : public lipsync::Sink {
+ public:
+  void* character(void* body) override {
+    return kcds::runtime::props::entity::character(body);
+  }
+  int joint_count(void* body) override {
+    return kcds::runtime::props::entity::joint_count(body);
+  }
+  int joint_id(void* body, const char* name) override {
+    return kcds::runtime::props::entity::joint_id(body, name);
+  }
+  bool set_facial(void* character,
+                  std::vector<pose_animation::joint_turns::FacialWeight> weights) override {
+    return pose_animation::joint_turns::set_facial(character, std::move(weights));
+  }
+  void forget_facial(void* character) override {
+    pose_animation::joint_turns::forget_facial(character);
+  }
+};
+GameMouths game_mouths;
+lipsync::Driver mouths(game_mouths);
+
+// Knocked out, or dead (no health left): the soul's own answer (knockout/body_state.hpp).
+bool knocked_out_or_dead(void* actor) {
+  const auto is_unconscious = kcds::game_client::native_soul_is_unconscious;
+  if (!actor || !is_unconscious) {
+    return false;
+  }
+  void* soul = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(actor) + kActorSoul);
+  if (!soul) {
+    return false;
+  }
+  return kcds::runtime::knockout::observe_body(soul, soul, is_unconscious) !=
+         kcds::runtime::knockout::BodyState::Awake;
+}
+
+// Once per frame: the voice engine's copy of every mouth. Without a running engine every pose is
+// closed and no replica's is live.
+void update_mouths() {
+  kcds::voice::LipsyncPose own;
+  std::vector<std::pair<std::uint32_t, kcds::voice::LipsyncPose>> heard;
+  bool mixing = false;
+  {
+    std::lock_guard<std::mutex> lock(engine_mutex);
+    if (engine && engine->active()) {
+      mixing = engine->lipsync_snapshot(own, heard);
+    }
+  }
+  mouths.take_snapshot(mixing, own, heard);
+}
+
 }  // namespace
+
+bool keep_replica_mouth(std::uint32_t player, void* body, bool script_speaking) {
+  lipsync::Guards guards;
+  guards.script_speaking = script_speaking;
+  const auto found = kcds::game_client::remotes.find(player);
+  if (found != kcds::game_client::remotes.end()) {
+    guards.visor_closed = found->second.voice_visor_closed;
+    guards.knocked_out_or_dead = knocked_out_or_dead(found->second.actor);
+  }
+  const lipsync::Drive drive = mouths.drive_remote(player, body, guards);
+  return drive == lipsync::Drive::Unavailable && is_talking(player);
+}
+
+void keep_own_mouth(void* actor, void* body, bool script_speaking, bool head_hidden) {
+  lipsync::Guards guards;
+  guards.script_speaking = script_speaking;
+  guards.in_dialogue = kcds::game_client::game_in_dialogue.load();
+  guards.knocked_out_or_dead = knocked_out_or_dead(actor);
+  guards.visor_closed = actor && kcds::runtime::appearance::outfit::visor_closed(actor);
+  guards.head_hidden = head_hidden;
+  mouths.drive_local(body, guards);
+}
+
+void forget_mouth(std::uint32_t player) {
+  mouths.forget(lipsync::Holder(player));
+}
+
+void forget_mouths() {
+  mouths.forget_all();
+}
 
 bool talking_icons_shown() {
   return settings().show_talking_icons;
@@ -781,6 +870,10 @@ void say_hello_now_and_then() {
 
 void frame() {
   if (!send_datagram.load()) {
+    // No session: no voice moves a mouth. Let go here, on the engine thread: the session's end
+    // can come at the process's exit, where the joint queue's lock may be held by a thread that
+    // is gone.
+    forget_mouths();
     return;
   }
   take_state();
@@ -789,6 +882,7 @@ void frame() {
   update_positions();
   update_effects();
   show_on_hud();
+  update_mouths();
   log_stats_now_and_then();
 }
 

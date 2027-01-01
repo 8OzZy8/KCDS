@@ -55,6 +55,20 @@ bool handle_runtime_message(const kcd2s::sdk::Value& message);
 // Whether this player's voice is being heard now, for their plate. Engine thread.
 bool is_talking(std::uint32_t player);
 
+// Live lip-sync (voice_lipsync.hpp): a body's mouth follows its voice. Engine thread.
+// Each frame a replica's animation field is applied. `script_speaking`: the owner's script style
+// (Player.setSpeaking) plays instead. True when the canned talking loop should stand in: no mix
+// runs here or the skeleton has no speech poses, and the player's packets say they talk.
+bool keep_replica_mouth(std::uint32_t player, void* body, bool script_speaking);
+// Every frame in a world: the local player's own mouth follows their microphone, seen in the
+// third person, the photo mode or under a free camera. `head_hidden`: the first-person view hides
+// the head (appearance/first_person_head.hpp).
+void keep_own_mouth(void* actor, void* body, bool script_speaking, bool head_hidden);
+// A replica went: the poses its mouth had go with it.
+void forget_mouth(std::uint32_t player);
+// A world reset or the session's end: every mouth's poses go.
+void forget_mouths();
+
 Settings settings();
 void set_settings(const Settings& changed);
 // The microphones and the outputs this computer has, by name.

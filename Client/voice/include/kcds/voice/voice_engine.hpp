@@ -10,8 +10,10 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "kcds/voice/lipsync_analyzer.hpp"
 #include "kcds/voice/voice_effects.hpp"
 
 namespace kcds::voice {
@@ -90,6 +92,16 @@ class VoiceEngine {
   // The ids of talkers whose sound is heard now: a played block above about -40 dBFS in the last
   // 250 ms. Without a running output (no device, or deaf) a packet in the last 300 ms counts.
   std::vector<std::uint32_t> talkers() const;
+
+  // The mouths the voices move (lipsync_analyzer.hpp): this player's own from the microphone as
+  // it is sent (closed while nothing is sent: push-to-talk up, muted), and each talker's from
+  // their voice as it arrives, before walls, distance or a helmet change how it sounds, so a
+  // muffled voice still moves the mouth. remotes_out gets only the talkers whose mouth moves.
+  // Any thread, as often as it likes: the audio threads keep the poses, this copies them.
+  // False when no mix runs (no output, deaf, or the output stalled): remotes_out is then empty,
+  // and whether a talker talks is known only from their packets (talkers()).
+  bool lipsync_snapshot(LipsyncPose& local_out,
+                        std::vector<std::pair<std::uint32_t, LipsyncPose>>& remotes_out) const;
 
   // From the network thread: a datagram with the voice tag.
   void on_datagram(const std::uint8_t* data, std::size_t size);
