@@ -65,6 +65,9 @@ constexpr float kAgcTarget = 0.12f;
 constexpr float kAgcMaxGain = 6.0f;
 
 float soft_clip(float sample) {
+  if (!std::isfinite(sample)) {
+    return 0.0f;
+  }
   if (sample > 1.0f) {
     return 1.0f;
   }
@@ -191,6 +194,7 @@ class VoiceEngine::Impl {
       if (worker_.joinable()) {
         worker_.join();
       }
+      clear_privacy_and_loopback();
       close_devices();
       {
         // The capture thread has ended: the player's own mouth starts closed next time.
@@ -199,8 +203,10 @@ class VoiceEngine::Impl {
         local_pose_ = LipsyncPose{};
         last_capture_ = {};
       }
+      echo_canceller_.reset();
       std::lock_guard<std::mutex> lock(mix_mutex_);
       talkers_.clear();
+      output_fifo_.clear();
       factory_.reset();
     }
   }
@@ -219,9 +225,87 @@ class VoiceEngine::Impl {
   }
 
   void clear_session() {
-    std::lock_guard<std::mutex> lock(key_mutex_);
-    keyed_ = false;
-    session_ = 0;
+    {
+      std::lock_guard<std::mutex> lock(key_mutex_);
+      keyed_ = false;
+      session_ = 0;
+    }
+    clear_privacy_and_loopback();
+    echo_canceller_.reset();
+  }
+
+  void discard_captured_audio_locked() {
+    capture_fifo_.clear();
+    capture_epoch_.fetch_add(1);
+  }
+
+  void discard_captured_audio() {
+    std::lock_guard<std::mutex> lock(capture_mutex_);
+    discard_captured_audio_locked();
+  }
+
+  void clear_device_buffers() {
+    {
+      // Lock order: self_mutex_ -> capture_mutex_.
+      std::lock_guard<std::mutex> self_lock(self_mutex_);
+      std::lock_guard<std::mutex> capture_lock(capture_mutex_);
+      self_fifo_.clear();
+      discard_captured_audio_locked();
+    }
+    input_level_.store(0.0f);
+    transmitting_.store(false);
+  }
+
+  void clear_privacy_and_loopback() {
+    {
+      // Lock order: self_mutex_ -> capture_mutex_.
+      std::lock_guard<std::mutex> self_lock(self_mutex_);
+      std::lock_guard<std::mutex> capture_lock(capture_mutex_);
+      hear_self_until_.store(0);
+      hear_self_pending_flush_.store(false);
+      self_fifo_.clear();
+      discard_captured_audio_locked();
+    }
+    input_level_.store(0.0f);
+    transmitting_.store(false);
+  }
+
+  void reset_capture_dsp_state() {
+    pending_mono_.clear();
+    hangover_ = 0;
+    if (denoise_) {
+      rnnoise_destroy(denoise_);
+      denoise_ = rnnoise_create(nullptr);
+    }
+    if (was_sending_ && encoder_) {
+      opus_encoder_ctl(encoder_, OPUS_RESET_STATE);
+      was_sending_ = false;
+    }
+    transmitting_.store(false);
+    input_level_.store(0.0f);
+  }
+
+  bool flush_expired_hear_self() {
+    if (hears_self() || !hear_self_pending_flush_.load()) {
+      return false;
+    }
+    bool flushed = false;
+    {
+      // Lock order: self_mutex_ -> capture_mutex_.
+      std::lock_guard<std::mutex> self_lock(self_mutex_);
+      std::lock_guard<std::mutex> capture_lock(capture_mutex_);
+      if (!hears_self() && hear_self_pending_flush_.load()) {
+        hear_self_pending_flush_.store(false);
+        self_fifo_.clear();
+        discard_captured_audio_locked();
+        flushed = true;
+      }
+    }
+    if (flushed) {
+      reset_capture_dsp_state();
+      last_processed_epoch_ = capture_epoch_.load();
+    }
+    return flushed;
   }
 
   void open_devices() {
@@ -273,8 +357,9 @@ class VoiceEngine::Impl {
     if (has_output_.exchange(false)) {
       ma_device_uninit(&playback_device_);
     }
-    std::lock_guard<std::mutex> lock(capture_mutex_);
-    capture_fifo_.clear();
+    // Preserve hear_self_until_ / hear_self_pending_flush_ across device reopens so private
+    // loopback never flips early into live transmission; clear only device FIFOs and status.
+    clear_device_buffers();
   }
 
   bool find_device(const std::string& name, ma_device_type type, ma_device_id& id) {
@@ -337,7 +422,6 @@ class VoiceEngine::Impl {
   static void playback_callback(ma_device* device, void* output, const void*, ma_uint32 frames) {
     auto* self = static_cast<Impl*>(device->pUserData);
     self->fill_output(static_cast<float*>(output), frames);
-    self->remember_played(static_cast<const float*>(output), frames);
   }
 
   // What went to the speakers, for the echo canceller. Stereo in, mono kept.
@@ -362,20 +446,46 @@ class VoiceEngine::Impl {
   void work() {
     std::vector<float> chunk(kCaptureChunk);
     while (active_.load()) {
+      std::uint64_t epoch = 0;
       {
         std::unique_lock<std::mutex> lock(capture_mutex_);
-        wake_.wait_for(lock, std::chrono::milliseconds(50),
-                       [this] { return !active_.load() || capture_fifo_.size() >= kCaptureChunk; });
-        if (!active_.load() || capture_fifo_.size() < kCaptureChunk) {
+        wake_.wait_for(lock, std::chrono::milliseconds(50), [this] {
+          return !active_.load() || (!hears_self() && hear_self_pending_flush_.load()) ||
+                 capture_fifo_.size() >= kCaptureChunk;
+        });
+        if (!active_.load()) {
           continue;
         }
+        if (!hears_self() && hear_self_pending_flush_.load()) {
+          // Release capture_mutex_ before flush_expired_hear_self() takes self_mutex_.
+          lock.unlock();
+          flush_expired_hear_self();
+          continue;
+        }
+        if (capture_fifo_.size() < kCaptureChunk) {
+          continue;
+        }
+        epoch = capture_epoch_.load();
         capture_fifo_.pop(chunk.data(), kCaptureChunk);
       }
-      process_chunk(chunk.data());
+      process_chunk(chunk.data(), epoch);
     }
   }
 
-  void process_chunk(float* chunk) {
+  void process_chunk(float* chunk, std::uint64_t epoch) {
+    if (flush_expired_hear_self()) {
+      return;
+    }
+    const bool hearing_self = hears_self();
+    if (epoch != last_processed_epoch_) {
+      last_processed_epoch_ = epoch;
+      reset_capture_dsp_state();
+    }
+    for (std::size_t i = 0; i < kCaptureChunk; ++i) {
+      if (!std::isfinite(chunk[i])) {
+        chunk[i] = 0.0f;
+      }
+    }
     // RNNoise takes samples at 16-bit scale.
     if (echo_cancellation_.load()) {
       echo_canceller_.cancel(chunk);
@@ -383,22 +493,32 @@ class VoiceEngine::Impl {
     const float input_gain = input_volume_.load();
     float scaled[kCaptureChunk];
     for (std::size_t i = 0; i < kCaptureChunk; ++i) {
-      scaled[i] = chunk[i] * input_gain * 32768.0f;
+      const float sample = std::isfinite(chunk[i]) ? chunk[i] : 0.0f;
+      scaled[i] = sample * input_gain * 32768.0f;
     }
     // Push to talk with the key up: nothing goes out, so the noise removal rests. The microphone's
     // level is still measured for the settings' meter.
-    const bool resting = mode_.load() == TalkMode::PushToTalk && !push_to_talk_.load();
+    const bool resting =
+        mode_.load() == TalkMode::PushToTalk && !push_to_talk_.load() && !hearing_self;
     float voice_probability = 1.0f;
     if (denoise_ && !resting) {
-      voice_probability = rnnoise_process_frame(denoise_, scaled, scaled);
+      float cleaned[kCaptureChunk];
+      voice_probability = rnnoise_process_frame(denoise_, cleaned, scaled);
+      if (!std::isfinite(voice_probability)) {
+        voice_probability = 0.0f;
+      }
+      if (noise_removal_.load()) {
+        std::copy(cleaned, cleaned + kCaptureChunk, scaled);
+      }
     }
     float energy = 0.0f;
     for (std::size_t i = 0; i < kCaptureChunk; ++i) {
-      scaled[i] /= 32768.0f;
-      energy += scaled[i] * scaled[i];
+      const float sample = std::isfinite(scaled[i]) ? scaled[i] / 32768.0f : 0.0f;
+      scaled[i] = sample;
+      energy += sample * sample;
     }
     const float level = std::sqrt(energy / float(kCaptureChunk));
-    input_level_.store(level);
+    input_level_.store(std::isfinite(level) ? level : 0.0f);
 
     // Gain follows only while it is voice, slowly, and limits peaks.
     if (voice_probability > 0.5f && level > 0.001f) {
@@ -409,7 +529,16 @@ class VoiceEngine::Impl {
       scaled[i] = soft_clip(scaled[i] * agc_gain_);
     }
 
-    const bool wanted = wants_to_send(voice_probability);
+    if (capture_epoch_.load() != epoch) {
+      pending_mono_.clear();
+      transmitting_.store(false);
+      return;
+    }
+
+    if (hearing_self) {
+      play_to_self(scaled, voice_probability);
+    }
+    const bool wanted = !hearing_self && wants_to_send(voice_probability);
     transmitting_.store(wanted);
     if (!wanted) {
       pending_mono_.clear();
@@ -425,6 +554,12 @@ class VoiceEngine::Impl {
     was_sending_ = true;
     pending_mono_.insert(pending_mono_.end(), scaled, scaled + kCaptureChunk);
     if (pending_mono_.size() >= kBlockSamples) {
+      if (capture_epoch_.load() != epoch) {
+        pending_mono_.clear();
+        transmitting_.store(false);
+        move_own_mouth(nullptr, kCaptureChunk);
+        return;
+      }
       // The mouth moves with what the others will hear.
       move_own_mouth(pending_mono_.data(), kBlockSamples);
       send_block(pending_mono_.data(), std::uint8_t(voice_probability * 255.0f));
@@ -446,18 +581,58 @@ class VoiceEngine::Impl {
   }
 
   bool wants_to_send(float voice_probability) {
-    if (muted_.load() || !encoder_) {
+    if (muted_.load() || self_muted_.load() || !encoder_) {
       return false;
     }
     if (mode_.load() == TalkMode::PushToTalk) {
       return push_to_talk_.load();
     }
+    return mode_.load() == TalkMode::OpenMicrophone || voice_opens(voice_probability);
+  }
+
+  // Voice activation: open while this is speech, and a little after its end.
+  bool voice_opens(float voice_probability) {
     if (voice_probability >= voice_threshold_.load()) {
       hangover_ = kHangoverFrames;
     } else if (hangover_ > 0) {
       --hangover_;
     }
     return hangover_ > 0;
+  }
+
+  static std::int64_t now_milliseconds() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+  }
+
+  bool hears_self() const {
+    return now_milliseconds() < hear_self_until_.load();
+  }
+
+  // The player's own voice to their output. With voice activation only what would be sent, so the
+  // sensitivity can be set by ear; the other modes play all of it.
+  void play_to_self(const float* mono, float voice_probability) {
+    if (mode_.load() == TalkMode::VoiceActivation && !voice_opens(voice_probability)) {
+      return;
+    }
+    std::lock_guard<std::mutex> lock(self_mutex_);
+    self_fifo_.push(mono, kCaptureChunk);
+  }
+
+  // Adds a block of the player's own voice to the output, in the middle and with no room echo.
+  void add_self(float* left, float* right, float volume) {
+    std::lock_guard<std::mutex> lock(self_mutex_);
+    if (!hears_self()) {
+      self_fifo_.clear();
+      return;
+    }
+    float mono[kBlockSamples] = {};
+    self_fifo_.pop(mono, kBlockSamples);
+    for (std::size_t i = 0; i < kBlockSamples; ++i) {
+      left[i] += mono[i] * volume;
+      right[i] += mono[i] * volume;
+    }
   }
 
   void send_block(const float* mono, std::uint8_t loudness) {
@@ -633,6 +808,15 @@ class VoiceEngine::Impl {
       streams_.store(std::uint32_t(talkers_.size()));
       echo_.process(left, right, kBlockSamples);
     }
+    // Feed the remote-only mix to the echo canceller before mixing in hearSelf() loopback,
+    // so AEC never treats the player's own mic test as speaker echo.
+    float remote_stereo[kBlockSamples * 2];
+    for (std::size_t i = 0; i < kBlockSamples; ++i) {
+      remote_stereo[i * 2] = soft_clip(left[i]);
+      remote_stereo[i * 2 + 1] = soft_clip(right[i]);
+    }
+    remember_played(remote_stereo, kBlockSamples);
+    add_self(left, right, output_volume_.load());
     float stereo[kBlockSamples * 2];
     for (std::size_t i = 0; i < kBlockSamples; ++i) {
       stereo[i * 2] = soft_clip(left[i]);
@@ -702,14 +886,35 @@ class VoiceEngine::Impl {
     float chunk[kCaptureChunk];
     if (test_source_) {
       test_source_(chunk, kCaptureChunk);
-      process_chunk(chunk);
+      process_chunk(chunk, capture_epoch_.load());
     }
     float out[kCaptureChunk * 2];
     fill_output(out, kCaptureChunk);
-    remember_played(out, kCaptureChunk);
     if (test_sink_) {
       test_sink_(out, kCaptureChunk);
     }
+  }
+
+  std::size_t test_process_queued_capture() {
+    if (flush_expired_hear_self()) {
+      return 0;
+    }
+    std::size_t processed = 0;
+    std::vector<float> chunk(kCaptureChunk);
+    for (;;) {
+      std::uint64_t epoch = 0;
+      {
+        std::lock_guard<std::mutex> lock(capture_mutex_);
+        if (capture_fifo_.size() < kCaptureChunk) {
+          break;
+        }
+        epoch = capture_epoch_.load();
+        capture_fifo_.pop(chunk.data(), kCaptureChunk);
+      }
+      process_chunk(chunk.data(), epoch);
+      ++processed;
+    }
+    return processed;
   }
 
   Sender sender_;
@@ -717,6 +922,7 @@ class VoiceEngine::Impl {
   std::atomic<TalkMode> mode_{TalkMode::PushToTalk};
   std::atomic<bool> push_to_talk_{false};
   std::atomic<bool> muted_{false};
+  std::atomic<bool> self_muted_{false};
   std::atomic<bool> deaf_{false};
   // Under mix_mutex_: when the output last mixed a block.
   std::chrono::steady_clock::time_point last_mix_{};
@@ -727,6 +933,15 @@ class VoiceEngine::Impl {
   std::atomic<float> input_level_{0.0f};
   std::atomic<float> voice_threshold_{kVoiceOpen};
   std::atomic<bool> echo_cancellation_{false};
+  std::atomic<bool> noise_removal_{true};
+  // The steady clock's milliseconds until which the player hears themselves.
+  std::atomic<std::int64_t> hear_self_until_{0};
+  // Set whenever hear_self(>0) starts so expiry still flushes queued private audio even if the
+  // worker wakes up after hear_self_until_ has already passed.
+  std::atomic<bool> hear_self_pending_flush_{false};
+  std::mutex self_mutex_;
+  // Short: it is the delay between speaking and hearing it.
+  AudioFifo<float> self_fifo_{kBlockSamples * 4};
   // 10 ms frames, echoes up to 200 ms (a room and the devices' own delay).
   EchoCanceller echo_canceller_{kCaptureChunk, 9600, 48000};
   std::atomic<bool> has_input_{false};
@@ -750,6 +965,8 @@ class VoiceEngine::Impl {
   std::mutex capture_mutex_;
   std::condition_variable wake_;
   AudioFifo<float> capture_fifo_{48000};
+  std::atomic<std::uint64_t> capture_epoch_{0};
+  std::uint64_t last_processed_epoch_ = 0;
   OpusEncoder* encoder_ = nullptr;
   DenoiseState* denoise_ = nullptr;
   float agc_gain_ = 1.0f;
@@ -806,43 +1023,101 @@ void VoiceEngine::clear_session() {
   impl_->clear_session();
 }
 void VoiceEngine::set_mode(TalkMode mode) {
-  impl_->mode_.store(mode);
+  std::lock_guard<std::mutex> lock(impl_->capture_mutex_);
+  if (impl_->mode_.exchange(mode) != mode) {
+    impl_->discard_captured_audio_locked();
+  }
 }
 TalkMode VoiceEngine::mode() const {
   return impl_->mode_.load();
 }
 void VoiceEngine::set_push_to_talk(bool held) {
-  impl_->push_to_talk_.store(held);
+  std::lock_guard<std::mutex> lock(impl_->capture_mutex_);
+  if (impl_->push_to_talk_.exchange(held) != held) {
+    impl_->discard_captured_audio_locked();
+  }
 }
 void VoiceEngine::set_tier(std::uint8_t, float range_meters) {
-  impl_->range_meters_.store(range_meters);
+  if (!std::isfinite(range_meters)) {
+    return;
+  }
+  impl_->range_meters_.store(std::max(0.0f, range_meters));
 }
 void VoiceEngine::set_muted(bool muted) {
-  impl_->muted_.store(muted);
+  std::lock_guard<std::mutex> lock(impl_->capture_mutex_);
+  if (impl_->muted_.exchange(muted) != muted) {
+    impl_->discard_captured_audio_locked();
+  }
+}
+void VoiceEngine::set_self_muted(bool muted) {
+  std::lock_guard<std::mutex> lock(impl_->capture_mutex_);
+  if (impl_->self_muted_.exchange(muted) != muted) {
+    impl_->discard_captured_audio_locked();
+  }
 }
 void VoiceEngine::set_deaf(bool deaf) {
   impl_->deaf_.store(deaf);
 }
 void VoiceEngine::set_output_volume(float volume) {
+  if (!std::isfinite(volume)) {
+    return;
+  }
   impl_->output_volume_.store(std::clamp(volume, 0.0f, 2.0f));
 }
 void VoiceEngine::set_input_volume(float volume) {
+  if (!std::isfinite(volume)) {
+    return;
+  }
   impl_->input_volume_.store(std::clamp(volume, 0.0f, 4.0f));
 }
 void VoiceEngine::set_echo_cancellation(bool on) {
-  if (on && !impl_->echo_cancellation_.load()) {
+  const bool was = impl_->echo_cancellation_.exchange(on);
+  if (on && !was) {
     impl_->echo_canceller_.reset();
   }
-  impl_->echo_cancellation_.store(on);
+}
+
+void VoiceEngine::set_noise_removal(bool on) {
+  impl_->noise_removal_.store(on);
+}
+
+void VoiceEngine::hear_self(std::uint32_t milliseconds) {
+  const bool now_hearing = milliseconds != 0;
+  const std::int64_t until =
+      now_hearing ? Impl::now_milliseconds() + std::int64_t(milliseconds) : 0;
+  // Lock order: self_mutex_ -> capture_mutex_.
+  std::lock_guard<std::mutex> self_lock(impl_->self_mutex_);
+  std::lock_guard<std::mutex> capture_lock(impl_->capture_mutex_);
+  const bool was_active = impl_->hears_self();
+  const bool was_hearing = was_active || impl_->hear_self_pending_flush_.load();
+  impl_->hear_self_until_.store(until);
+  if (now_hearing) {
+    if (!was_active) {
+      impl_->self_fifo_.clear();
+    }
+    impl_->hear_self_pending_flush_.store(true);
+  } else {
+    impl_->hear_self_pending_flush_.store(false);
+    impl_->self_fifo_.clear();
+  }
+  if (was_hearing != now_hearing) {
+    impl_->discard_captured_audio_locked();
+  }
 }
 
 void VoiceEngine::set_voice_threshold(float probability) {
-  impl_->voice_threshold_.store(probability);
+  if (!std::isfinite(probability)) {
+    return;
+  }
+  impl_->voice_threshold_.store(std::clamp(probability, 0.0f, 1.0f));
 }
 
 void VoiceEngine::set_input_device(const std::string& name) {
   {
     std::lock_guard<std::mutex> lock(impl_->device_mutex_);
+    if (impl_->input_name_ == name) {
+      return;
+    }
     impl_->input_name_ = name;
   }
   impl_->reopen_devices();
@@ -850,6 +1125,9 @@ void VoiceEngine::set_input_device(const std::string& name) {
 void VoiceEngine::set_output_device(const std::string& name) {
   {
     std::lock_guard<std::mutex> lock(impl_->device_mutex_);
+    if (impl_->output_name_ == name) {
+      return;
+    }
     impl_->output_name_ = name;
   }
   impl_->reopen_devices();
@@ -961,6 +1239,16 @@ void VoiceEngine::test_step() {
 }
 void VoiceEngine::test_set_hrtf_allowed(bool allowed) {
   impl_->hrtf_allowed_ = allowed;
+}
+void VoiceEngine::test_queue_capture(const float* samples, std::size_t count) {
+  std::lock_guard<std::mutex> lock(impl_->capture_mutex_);
+  impl_->capture_fifo_.push(samples, count);
+}
+std::size_t VoiceEngine::test_process_queued_capture() {
+  return impl_->test_process_queued_capture();
+}
+void VoiceEngine::test_close_devices() {
+  impl_->close_devices();
 }
 
 }  // namespace kcds::voice

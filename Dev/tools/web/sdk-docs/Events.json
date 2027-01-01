@@ -254,8 +254,17 @@
       "exampleLua": "kcds.core.Events.on(\"playerLobbyChanged\", function(player, held)\n  print(player.nickname .. (held and \" waits\" or \" comes in\"))\nend)",
       "exampleCs": "Events.On(\"playerLobbyChanged\", (Player player, bool held) =>\n{\n    Log.Info($\"{player.Nickname} {(held ? \"waits\" : \"comes in\")}\");\n});"
     },
+    "localVoiceSelfMuted": {
+      "summary": "Client only. This player muted their own microphone or lifted that mute, with the mute key or from a script.",
+      "params": {
+        "muted": "True when they muted it."
+      },
+      "example": "// client\nkcds.core.Events.on('localVoiceSelfMuted', (muted) => {\n  console.log(muted ? 'microphone off' : 'microphone on');\n});",
+      "exampleLua": "-- client\nkcds.core.Events.on(\"localVoiceSelfMuted\", function(muted)\n  print(muted and \"microphone off\" or \"microphone on\")\nend)",
+      "exampleCs": "// client\nEvents.On(\"localVoiceSelfMuted\", (bool muted) =>\n{\n    Log.Info(muted ? \"microphone off\" : \"microphone on\");\n});"
+    },
     "localVoiceTransmitting": {
-      "summary": "Client only. This player's voice started or stopped going out: they hold the talk key, or voice activation heard them.",
+      "summary": "Client only. This player's voice started or stopped going out: they hold the talk key, voice activation heard them, or their open microphone is not muted.",
       "params": {
         "transmitting": "True when it started."
       },

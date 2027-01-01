@@ -35,6 +35,10 @@ constexpr float kDisc = 24.0f;
 constexpr float kGlyph = 15.0f;
 constexpr float kRuleGap = 16.0f;
 constexpr float kRuleHeight = 26.0f;
+// Fallback anchor matching the watermark's bottom-left margins at 1080p when a script forces
+// non-PTT mode and the watermark is not painted.
+constexpr float kFallbackLeft = 44.0f;
+constexpr float kFallbackBottom = 36.0f;
 constexpr float kLabelSize = 11.0f;
 constexpr float kLabelSpacing = 2.0f;
 // The range's pips (1 to 3 lit) and the level bars: 3 wide, 2 apart.
@@ -180,6 +184,7 @@ constexpr float kKeyBorderAlpha = 0.45f;
 
 const wchar_t* const kTierLabels[] = {L"WHISPER", L"NORMAL", L"SHOUT"};
 constexpr wchar_t kMutedLabel[] = L"MUTED";
+constexpr wchar_t kSelfMutedLabel[] = L"MIC OFF";
 
 std::mutex state_mutex;
 State latest;
@@ -430,7 +435,9 @@ void paint(ID2D1DeviceContext* canvas, float width, float height) {
   }
   const float watermark_edge = branding::watermark::inner_edge();
   const bool watermark_right = branding::watermark::in_right_corner();
-  if (!state.shown || !canvas || width <= 0.0f || height <= 0.0f || watermark_edge <= 0.0f) {
+  const bool has_watermark = watermark_edge > 0.0f;
+  if (!state.shown || !canvas || width <= 0.0f || height <= 0.0f ||
+      (!has_watermark && !state.forced)) {
     return;
   }
   if (!prepare(canvas)) {
@@ -446,15 +453,18 @@ void paint(ID2D1DeviceContext* canvas, float width, float height) {
   const bool motion = animations_on();
   const float scale = height / kReferenceHeight;
   const auto px = [scale](float design) { return std::round(design * scale); };
-  const bool talking = state.talking && !state.muted;
-  const Look& look = state.muted ? kMuted : talking ? (tier == 2 ? kShout : kTalk) : kIdle;
-  const std::wstring label = state.muted ? kMutedLabel : kTierLabels[tier];
+  const bool muted = state.muted || state.self_muted;
+  const bool talking = state.talking && !muted;
+  const Look& look = muted ? kMuted : talking ? (tier == 2 ? kShout : kTalk) : kIdle;
+  const std::wstring label = state.muted        ? kMutedLabel
+                             : state.self_muted ? kSelfMutedLabel
+                                                : kTierLabels[tier];
   if (!lay_out(label_text, label, hud::text::kCinzel, std::max(8.0f, px(kLabelSize)),
                DWRITE_FONT_WEIGHT_SEMI_BOLD, hud::text::cinzel_fallback(), kLabelSpacing * scale)) {
     return;
   }
-  const bool show_key = state.push_to_talk && !state.muted && !state.key.empty();
-  const bool show_pips = !state.muted && !show_key;
+  const bool show_key = state.push_to_talk && !muted && !state.key.empty();
+  const bool show_pips = !muted && !show_key;
   if (show_key) {
     lay_out(key_text, state.key, hud::text::kGaramond, std::max(8.0f, px(kKeySize)),
             DWRITE_FONT_WEIGHT_BOLD, hud::text::garamond_fallback(), 0.0f);
@@ -481,19 +491,26 @@ void paint(ID2D1DeviceContext* canvas, float width, float height) {
   }
   pill_width += px(kPadRight);
   const float pill_height = px(kPillHeight);
-  const float middle = std::round(branding::watermark::middle());
-  // The rule between the watermark and the pill, always on its side toward the frame's middle:
-  // right of a watermark in a left corner, left of one in a right corner.
-  const float rule_width = std::max(1.0f, scale);
-  const float rule_x = watermark_right ? std::round(watermark_edge - px(kRuleGap) - rule_width)
-                                       : std::round(watermark_edge + px(kRuleGap));
   ID2D1SolidColorBrush* brush = resources.brush.Get();
-  brush->SetColor(color_of(kRule, kRuleAlpha));
-  canvas->FillRectangle(D2D1::RectF(rule_x, middle - px(kRuleHeight) / 2.0f, rule_x + rule_width,
-                                    middle + px(kRuleHeight) / 2.0f),
-                        brush);
-  const float left =
-      watermark_right ? rule_x - px(kRuleGap) - pill_width : rule_x + rule_width + px(kRuleGap);
+  float middle = 0.0f;
+  float left = 0.0f;
+  if (has_watermark) {
+    middle = std::round(branding::watermark::middle());
+    // The rule between the watermark and the pill, always on its side toward the frame's middle:
+    // right of a watermark in a left corner, left of one in a right corner.
+    const float rule_width = std::max(1.0f, scale);
+    const float rule_x = watermark_right ? std::round(watermark_edge - px(kRuleGap) - rule_width)
+                                         : std::round(watermark_edge + px(kRuleGap));
+    brush->SetColor(color_of(kRule, kRuleAlpha));
+    canvas->FillRectangle(D2D1::RectF(rule_x, middle - px(kRuleHeight) / 2.0f, rule_x + rule_width,
+                                      middle + px(kRuleHeight) / 2.0f),
+                          brush);
+    left =
+        watermark_right ? rule_x - px(kRuleGap) - pill_width : rule_x + rule_width + px(kRuleGap);
+  } else {
+    left = px(kFallbackLeft);
+    middle = std::round(height - px(kFallbackBottom) - pill_height / 2.0f);
+  }
   const float top = middle - pill_height / 2.0f;
   const D2D1_ROUNDED_RECT pill =
       D2D1::RoundedRect(D2D1::RectF(left, top, left + pill_width, top + pill_height),
@@ -537,7 +554,7 @@ void paint(ID2D1DeviceContext* canvas, float width, float height) {
   canvas->FillEllipse(disc_shape, brush);
   brush->SetColor(color_of(look.disc_border, look.disc_border_alpha));
   canvas->DrawEllipse(disc_shape, brush, std::max(1.0f, scale));
-  draw_glyph(canvas, state.muted ? resources.muted_mic.Get() : resources.mic.Get(), disc_x, middle,
+  draw_glyph(canvas, muted ? resources.muted_mic.Get() : resources.mic.Get(), disc_x, middle,
              px(kGlyph), color_of(look.glyph, 1.0f));
   // The label, flashing once to the lightest gold when the range changed.
   float x = left + px(kPadLeft) + disc + gap;

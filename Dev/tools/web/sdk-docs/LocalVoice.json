@@ -1,7 +1,7 @@
 {
   "type": "LocalVoice",
   "group": "Client UI",
-  "summary": "Client only. This player's voice chat: what state it is in, how they talk, and which rooms change how voices sound. The player chooses push-to-talk or voice activation on the game's Settings > KCDS page, and the keys in the game's controls settings.",
+  "summary": "Client only. This player's voice chat: what state it is in, how they talk, their microphone and speakers, and which rooms change how voices sound. The player sets the same on the game's Settings > KCDS page, and the keys (talk, range and mute) in the game's controls settings. Changes made by scripts last for the current session only and are never saved to the player's computer.",
   "methodReturns": {
     "isEnabled": "boolean",
     "hasMicrophone": "boolean",
@@ -9,7 +9,10 @@
     "isMuted": "boolean",
     "isDeaf": "boolean",
     "getTier": "string",
-    "getMode": "string"
+    "getMode": "string",
+    "isSelfMuted": "boolean",
+    "getInputLevel": "number",
+    "getDevices": "Promise<{ inputs: string[], outputs: string[] }>"
   },
   "members": {
     "isEnabled": {
@@ -34,11 +37,27 @@
       "exampleCs": "Log.Info(LocalVoice.IsTransmitting().ToString());"
     },
     "isMuted": {
-      "summary": "Whether the server silenced this player.",
+      "summary": "Whether the server silenced this player. For their own mute, see isSelfMuted.",
       "returns": "boolean",
       "example": "console.info(kcds.ui.LocalVoice.isMuted());",
       "exampleLua": "print(kcds.ui.LocalVoice.isMuted())",
       "exampleCs": "Log.Info(LocalVoice.IsMuted().ToString());"
+    },
+    "isSelfMuted": {
+      "summary": "Whether this player muted their own microphone, with the mute key or from a script. The mute lasts until they lift it or close the game.",
+      "returns": "boolean",
+      "example": "console.info(kcds.ui.LocalVoice.isSelfMuted());",
+      "exampleLua": "print(kcds.ui.LocalVoice.isSelfMuted())",
+      "exampleCs": "Log.Info(LocalVoice.IsSelfMuted().ToString());"
+    },
+    "setSelfMuted": {
+      "summary": "Mutes this player's own microphone or lifts a mute that a script set. It cannot lift a mute the player set with the mute key, or the server's mute. The localVoiceSelfMuted event tells every change.",
+      "params": {
+        "muted": "true to mute, false to be heard again."
+      },
+      "example": "kcds.ui.LocalVoice.setSelfMuted(!kcds.ui.LocalVoice.isSelfMuted());",
+      "exampleLua": "kcds.ui.LocalVoice.setSelfMuted(not kcds.ui.LocalVoice.isSelfMuted())",
+      "exampleCs": "LocalVoice.SetSelfMuted(!LocalVoice.IsSelfMuted());"
     },
     "isDeaf": {
       "summary": "Whether the server made this player hear nobody.",
@@ -64,20 +83,57 @@
       "exampleCs": "LocalVoice.RequestTier(\"shout\");"
     },
     "getMode": {
-      "summary": "How this player talks: 'push' for push-to-talk or 'voice' for voice activation.",
+      "summary": "How this player talks: 'push' for push-to-talk, 'voice' for voice activation or 'open' for an open microphone, heard until they mute it: for an instrument, whose notes voice activation drops.",
       "returns": "string",
       "example": "console.info(kcds.ui.LocalVoice.getMode());",
       "exampleLua": "print(kcds.ui.LocalVoice.getMode())",
       "exampleCs": "Log.Info(LocalVoice.GetMode().ToString());"
     },
     "setMode": {
-      "summary": "Sets how this player talks, and keeps it on this computer.",
+      "summary": "Sets how this player talks for this session only (not saved to this computer). While a script selects 'voice' or 'open', the voice indicator stays visible.",
       "params": {
-        "mode": "'push' or 'voice'."
+        "mode": "'push', 'voice' or 'open'."
       },
       "example": "kcds.ui.LocalVoice.setMode('voice');",
       "exampleLua": "kcds.ui.LocalVoice.setMode(\"voice\")",
       "exampleCs": "LocalVoice.SetMode(\"voice\");"
+    },
+    "getSettings": {
+      "summary": "This player's voice settings: { mode, inputDevice, outputDevice, inputVolume, outputVolume, sensitivity, echoCancellation, noiseRemoval }. See setSettings.",
+      "example": "const settings = kcds.ui.LocalVoice.getSettings();\nconsole.info(settings.mode, settings.inputDevice || 'default microphone');",
+      "exampleLua": "local settings = kcds.ui.LocalVoice.getSettings()\nprint(settings.mode, settings.inputDevice)",
+      "exampleCs": "var settings = LocalVoice.GetSettings();\nLog.Info($\"{settings}\");"
+    },
+    "setSettings": {
+      "summary": "Changes some of this player's voice settings for this session only (not saved to this computer; restored when the session ends). Throws a TypeError on an unknown setting or a bad value and changes nothing.",
+      "params": {
+        "changes": "Any of: `mode`, as in setMode; `inputDevice` and `outputDevice`, a name from getDevices or '' for the system device; `inputVolume`, 0 to 4; `outputVolume`, 0 to 2; `sensitivity` of voice activation, 0 to 1, higher opens for quieter speech; `echoCancellation`, for players on speakers; `noiseRemoval`, which takes out background noise and makes an instrument quieter, so turn it off to play one."
+      },
+      "example": "kcds.ui.LocalVoice.setSettings({ inputDevice: '', inputVolume: 1.5, sensitivity: 0.7 });",
+      "exampleLua": "kcds.ui.LocalVoice.setSettings({ inputDevice = \"\", inputVolume = 1.5, sensitivity = 0.7 })",
+      "exampleCs": "LocalVoice.SetSettings(new { inputDevice = \"\", inputVolume = 1.5, sensitivity = 0.7 });"
+    },
+    "getDevices": {
+      "summary": "The names of the microphones and outputs this computer has: a promise of { inputs, outputs }, two lists.",
+      "example": "const { inputs, outputs } = await kcds.ui.LocalVoice.getDevices();\nconsole.info(inputs.join(', '), outputs.join(', '));",
+      "exampleLua": "local devices = kcds.ui.LocalVoice.getDevices()",
+      "exampleCs": "var devices = LocalVoice.GetDevices();"
+    },
+    "getInputLevel": {
+      "summary": "How loud the microphone is now, 0 to 1, for a meter: call it again and again while you show one. The first call starts the measuring and gives 0. Returns 0 while the player's own mute is on.",
+      "returns": "number",
+      "example": "const meter = setInterval(() => {\n  console.info(kcds.ui.LocalVoice.getInputLevel());\n}, 100);\nsetTimeout(() => clearInterval(meter), 5000);",
+      "exampleLua": "print(kcds.ui.LocalVoice.getInputLevel())",
+      "exampleCs": "Log.Info(LocalVoice.GetInputLevel().ToString());"
+    },
+    "hearSelf": {
+      "summary": "Plays this player's own microphone to them, as others would hear it, to try the microphone and the output. Nobody else hears them meanwhile. With voice activation they hear only what it would send.",
+      "params": {
+        "seconds": "How long, 0 to 30; 0 ends it."
+      },
+      "example": "kcds.ui.LocalVoice.hearSelf(10);",
+      "exampleLua": "kcds.ui.LocalVoice.hearSelf(10)",
+      "exampleCs": "LocalVoice.HearSelf(10);"
     },
     "setZones": {
       "summary": "Sets the places where voices sound different on this client, replacing the last list. A zone that covers the listener gives the room's echo, and one between a talker and the listener adds its occlusion. Throws on a bad zone and changes nothing.",

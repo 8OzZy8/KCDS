@@ -15,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <thread>
 #include <vector>
@@ -55,28 +56,94 @@ namespace integration = kcd2s::integration;
 
 constexpr const char* kTalkAction = "kcds_voice_talk";
 constexpr const char* kTierAction = "kcds_voice_tier";
+constexpr const char* kMuteAction = "kcds_voice_mute";
 // An actor's soul (C_Soul) pointer.
 constexpr std::size_t kActorSoul = 1640;
 
+// Voice activation's threshold (how sure it must be that this is speech): hardest to open at a
+// sensitivity of 0, easiest at 1.
+constexpr float kThresholdHardest = 0.9f;
+constexpr float kThresholdEasiest = 0.3f;
+
+// The microphone's level goes to scripts this often, and this long after they last asked.
+constexpr std::uint64_t kLevelEveryMilliseconds = 100;
+constexpr std::uint64_t kLevelAskedForMilliseconds = 3000;
+constexpr float kMostHearSelfSeconds = 30.0f;
+constexpr std::size_t kMaxDeviceNameLength = 256;
+constexpr std::uint64_t kDevicesCacheTtlMilliseconds = 1000;
+constexpr std::uint64_t kScriptReopenCooldownMilliseconds = 500;
+
+constexpr std::uint8_t kMuteByPlayer = 1u << 0;
+constexpr std::uint8_t kMuteByScript = 1u << 1;
+
 std::mutex engine_mutex;
-std::unique_ptr<VoiceEngine> engine;
+// Intentionally non-CRT-destroyed: destroyed explicitly in on_unload("voice") during hot-unload,
+// never from CRT atexit during DLL_PROCESS_DETACH when worker threads are already terminated and
+// mutexes may be abandoned.
+VoiceEngine* engine = nullptr;
 std::atomic<DatagramSender> send_datagram{nullptr};
 
-std::mutex settings_mutex;
-Settings current;
-bool settings_read = false;
+// Session-only overrides set by client scripts; never persisted to voice.json.
+struct ScriptSettingsOverlay {
+  std::optional<TalkBy> talk_by;
+  std::optional<std::string> input_device;
+  std::optional<std::string> output_device;
+  std::optional<float> input_volume;
+  std::optional<float> output_volume;
+  std::optional<float> voice_threshold;
+  std::optional<bool> echo_cancellation;
+  std::optional<bool> noise_removal;
+};
 
+std::mutex settings_mutex;
+std::mutex settings_write_mutex;
+Settings player_settings;
+ScriptSettingsOverlay script_overlay;
+bool settings_read = false;
+bool settings_dirty = false;
+// Settings a script changed, for the engine thread: opening a device takes long, and the network
+// thread must not wait for it. Protected by settings_mutex.
+bool script_settings_pending = false;
+bool script_devices_pending = false;
+std::uint64_t script_settings_applied_at = 0;
+
+std::atomic<std::uint8_t> self_mute_bits{0};
+std::atomic<std::uint64_t> level_asked_at{0};
+std::atomic<std::uint64_t> level_told_at{0};
+
+// Snapshot cache for pump(): reset on session_ended() or runtime restart.
+std::mutex pump_cache_mutex;
+const void* pump_told_session = nullptr;
+bool pump_told_any = false;
+std::string pump_told_key;
+
+// The devices' names a script asked for: read on the engine thread, told by the network thread.
+struct DeviceNames {
+  std::vector<std::string> inputs;
+  std::vector<std::string> outputs;
+};
+std::atomic<bool> devices_asked{false};
+std::mutex device_names_mutex;
+std::optional<DeviceNames> device_names;
+std::optional<DeviceNames> cached_script_devices;
+std::uint64_t cached_script_devices_at = 0;
+
+// Leaf lock protecting state, have_state, keyed_session, keyed_server, and heard_now across the
+// engine, network, and session teardown threads. Lock order: network_mutex -> engine_mutex ->
+// state_mutex (state_mutex never acquires another lock).
+std::mutex state_mutex;
 integration::VoiceState state;
 bool have_state = false;
 kcd2s::voice::KeyPair own_keys;
 std::uint32_t keyed_session = 0;
-// Talkers the server muffles (a gag), 0 to 1. On the engine thread.
+// Talkers the server muffles (a gag), 0 to 1. Protected by engine_mutex.
 std::map<std::uint32_t, float> muffled;
 
 std::array<std::uint8_t, 32> keyed_server{};
 bool tier_key_was_down = false;
+bool mute_key_was_down = false;
 std::vector<std::uint32_t> heard_now;
-bool was_talking = false;
+std::atomic<bool> was_talking{false};
 
 // Test hooks (KCDS_TEST_HOOKS builds' kits only).
 std::thread test_thread;
@@ -115,6 +182,52 @@ float read_number_field(const std::string& text, const char* name, float fallbac
   return std::isfinite(value) ? value : fallback;
 }
 
+const char* mode_name(TalkBy talk_by) {
+  switch (talk_by) {
+    case TalkBy::Voice:
+      return "voice";
+    case TalkBy::OpenMicrophone:
+      return "open";
+    default:
+      return "push";
+  }
+}
+
+std::optional<TalkBy> parse_mode(const std::string& name) {
+  if (name == "push") {
+    return TalkBy::Key;
+  }
+  if (name == "voice") {
+    return TalkBy::Voice;
+  }
+  if (name == "open") {
+    return TalkBy::OpenMicrophone;
+  }
+  return std::nullopt;
+}
+
+TalkBy mode_of(const std::string& name) {
+  return parse_mode(name).value_or(TalkBy::Key);
+}
+
+Settings sanitize_settings(Settings values) {
+  if (values.input_device.size() > kMaxDeviceNameLength) {
+    values.input_device.resize(kMaxDeviceNameLength);
+  }
+  if (values.output_device.size() > kMaxDeviceNameLength) {
+    values.output_device.resize(kMaxDeviceNameLength);
+  }
+  values.input_volume =
+      std::isfinite(values.input_volume) ? std::clamp(values.input_volume, 0.0f, 4.0f) : 1.0f;
+  values.output_volume =
+      std::isfinite(values.output_volume) ? std::clamp(values.output_volume, 0.0f, 2.0f) : 1.0f;
+  values.voice_threshold =
+      std::isfinite(values.voice_threshold)
+          ? std::clamp(values.voice_threshold, kThresholdEasiest, kThresholdHardest)
+          : 0.6f;
+  return values;
+}
+
 // Under settings_mutex.
 void read_settings_once() {
   if (settings_read) {
@@ -128,20 +241,84 @@ void read_settings_once() {
   std::stringstream text;
   text << file.rdbuf();
   const std::string all = text.str();
-  current.voice_activation = read_text_field(all, "mode") == "voice";
-  current.input_volume = std::clamp(read_number_field(all, "inputVolume", 1.0f), 0.0f, 4.0f);
-  current.output_volume = std::clamp(read_number_field(all, "outputVolume", 1.0f), 0.0f, 2.0f);
-  current.input_device = read_text_field(all, "inputDevice");
-  current.output_device = read_text_field(all, "outputDevice");
-  current.voice_threshold = std::clamp(read_number_field(all, "voiceThreshold", 0.6f), 0.3f, 0.9f);
-  current.show_talking_icons = read_number_field(all, "talkingIcons", 1.0f) != 0.0f;
-  current.show_own_mic = read_number_field(all, "ownMic", 1.0f) != 0.0f;
-  current.echo_cancellation = read_number_field(all, "echoCancellation", 0.0f) != 0.0f;
+  player_settings.talk_by = mode_of(read_text_field(all, "mode"));
+  player_settings.input_volume =
+      std::clamp(read_number_field(all, "inputVolume", 1.0f), 0.0f, 4.0f);
+  player_settings.output_volume =
+      std::clamp(read_number_field(all, "outputVolume", 1.0f), 0.0f, 2.0f);
+  player_settings.input_device = read_text_field(all, "inputDevice");
+  if (player_settings.input_device.size() > kMaxDeviceNameLength) {
+    player_settings.input_device.resize(kMaxDeviceNameLength);
+  }
+  player_settings.output_device = read_text_field(all, "outputDevice");
+  if (player_settings.output_device.size() > kMaxDeviceNameLength) {
+    player_settings.output_device.resize(kMaxDeviceNameLength);
+  }
+  player_settings.voice_threshold = std::clamp(read_number_field(all, "voiceThreshold", 0.6f),
+                                               kThresholdEasiest, kThresholdHardest);
+  player_settings.show_talking_icons = read_number_field(all, "talkingIcons", 1.0f) != 0.0f;
+  player_settings.show_own_mic = read_number_field(all, "ownMic", 1.0f) != 0.0f;
+  player_settings.echo_cancellation = read_number_field(all, "echoCancellation", 0.0f) != 0.0f;
+  player_settings.noise_removal = read_number_field(all, "noiseRemoval", 1.0f) != 0.0f;
+}
+
+// Under settings_mutex.
+Settings effective_settings_locked() {
+  read_settings_once();
+  Settings out = player_settings;
+  if (script_overlay.talk_by) {
+    out.talk_by = *script_overlay.talk_by;
+  }
+  if (script_overlay.input_device) {
+    out.input_device = *script_overlay.input_device;
+  }
+  if (script_overlay.output_device) {
+    out.output_device = *script_overlay.output_device;
+  }
+  if (script_overlay.input_volume) {
+    out.input_volume = *script_overlay.input_volume;
+  }
+  if (script_overlay.output_volume) {
+    out.output_volume = *script_overlay.output_volume;
+  }
+  if (script_overlay.voice_threshold) {
+    out.voice_threshold = *script_overlay.voice_threshold;
+  }
+  if (script_overlay.echo_cancellation) {
+    out.echo_cancellation = *script_overlay.echo_cancellation;
+  }
+  if (script_overlay.noise_removal) {
+    out.noise_removal = *script_overlay.noise_removal;
+  }
+  return out;
+}
+
+bool script_forced_non_ptt() {
+  bool has_script_mode = false;
+  bool overlay_non_ptt = false;
+  {
+    std::lock_guard<std::mutex> lock(settings_mutex);
+    has_script_mode = script_overlay.talk_by.has_value();
+    overlay_non_ptt = has_script_mode && *script_overlay.talk_by != TalkBy::Key;
+  }
+  if (overlay_non_ptt) {
+    return true;
+  }
+  if (!has_script_mode) {
+    return false;
+  }
+  // Keep returning true while a pending script switch back to push-to-talk has not yet been
+  // applied to the active engine.
+  std::lock_guard<std::mutex> lock(engine_mutex);
+  return engine && engine->active() && engine->mode() != TalkMode::PushToTalk;
 }
 
 std::string escaped(const std::string& text) {
   std::string out;
   for (const char c : text) {
+    if (out.size() >= kMaxDeviceNameLength) {
+      break;
+    }
     if (c != '"' && c != '\\' && static_cast<unsigned char>(c) >= 0x20) {
       out += c;
     }
@@ -156,7 +333,7 @@ void write_settings(const Settings& values) {
   }
   CreateDirectoryA((std::string(base) + "\\KCDS").c_str(), nullptr);
   std::ofstream file(settings_path(), std::ios::trunc);
-  file << "{\n  \"mode\": \"" << (values.voice_activation ? "voice" : "push") << "\",\n"
+  file << "{\n  \"mode\": \"" << mode_name(values.talk_by) << "\",\n"
        << "  \"inputVolume\": " << values.input_volume << ",\n"
        << "  \"outputVolume\": " << values.output_volume << ",\n"
        << "  \"inputDevice\": \"" << escaped(values.input_device) << "\",\n"
@@ -164,21 +341,60 @@ void write_settings(const Settings& values) {
        << "  \"voiceThreshold\": " << values.voice_threshold << ",\n"
        << "  \"talkingIcons\": " << (values.show_talking_icons ? 1 : 0) << ",\n"
        << "  \"ownMic\": " << (values.show_own_mic ? 1 : 0) << ",\n"
-       << "  \"echoCancellation\": " << (values.echo_cancellation ? 1 : 0) << "\n}\n";
+       << "  \"echoCancellation\": " << (values.echo_cancellation ? 1 : 0) << ",\n"
+       << "  \"noiseRemoval\": " << (values.noise_removal ? 1 : 0) << "\n}\n";
+}
+
+// Coalesced persistence of player-only voice.json settings off the network thread.
+void flush_settings_if_dirty() {
+  std::lock_guard<std::mutex> write_lock(settings_write_mutex);
+  Settings to_write;
+  {
+    std::lock_guard<std::mutex> lock(settings_mutex);
+    if (!settings_dirty) {
+      return;
+    }
+    settings_dirty = false;
+    to_write = player_settings;
+  }
+  write_settings(to_write);
+}
+
+void reset_pump_cache() {
+  std::lock_guard<std::mutex> lock(pump_cache_mutex);
+  pump_told_session = nullptr;
+  pump_told_any = false;
+  pump_told_key.clear();
+}
+
+// Under engine_mutex.
+void apply_non_device_settings(const Settings& values) {
+  if (!engine) {
+    return;
+  }
+  engine->set_mode(values.talk_by == TalkBy::Voice            ? TalkMode::VoiceActivation
+                   : values.talk_by == TalkBy::OpenMicrophone ? TalkMode::OpenMicrophone
+                                                              : TalkMode::PushToTalk);
+  engine->set_input_volume(values.input_volume);
+  engine->set_output_volume(values.output_volume);
+  engine->set_voice_threshold(values.voice_threshold);
+  engine->set_echo_cancellation(values.echo_cancellation);
+  engine->set_noise_removal(values.noise_removal);
+}
+
+// Under engine_mutex.
+void apply_device_settings(const Settings& values) {
+  if (!engine) {
+    return;
+  }
+  engine->set_input_device(values.input_device);
+  engine->set_output_device(values.output_device);
 }
 
 // Under engine_mutex.
 void apply_settings(const Settings& values) {
-  if (!engine) {
-    return;
-  }
-  engine->set_mode(values.voice_activation ? TalkMode::VoiceActivation : TalkMode::PushToTalk);
-  engine->set_input_volume(values.input_volume);
-  engine->set_output_volume(values.output_volume);
-  engine->set_input_device(values.input_device);
-  engine->set_output_device(values.output_device);
-  engine->set_voice_threshold(values.voice_threshold);
-  engine->set_echo_cancellation(values.echo_cancellation);
+  apply_non_device_settings(values);
+  apply_device_settings(values);
 }
 
 bool action_held(const char* action) {
@@ -305,23 +521,28 @@ void make_engine() {
   if (engine) {
     return;
   }
-  engine = std::make_unique<VoiceEngine>([](const std::vector<std::uint8_t>& data) {
+  engine = new VoiceEngine([](const std::vector<std::uint8_t>& data) {
     if (const DatagramSender sender = send_datagram.load()) {
       sender(data.data(), data.size());
     }
   });
   start_test_devices_if_asked();
-  // Before the KCDS loader unloads the client: the test devices' thread ends and the engine goes
-  // (its worker and audio devices with it), on the loader's thread.
+  // Before the KCDS loader unloads the client: do not acquire blocking mutexes or perform
+  // synchronous file I/O here (unsafe if invoked near process detach); dirty settings are flushed
+  // in frame() and session_ended().
   kcds::runtime::loader_link::on_unload("voice", []() {
     test_running.store(false);
     if (test_thread.joinable()) {
       test_thread.join();
     }
-    std::lock_guard<std::mutex> lock(engine_mutex);
+    std::unique_lock<std::mutex> lock(engine_mutex, std::try_to_lock);
+    if (!lock.owns_lock()) {
+      return false;
+    }
     if (engine) {
       engine->set_active(false);
-      engine.reset();
+      delete engine;
+      engine = nullptr;
     }
     if (test_listen_file) {
       std::fclose(test_listen_file);
@@ -333,44 +554,55 @@ void make_engine() {
 
 void take_state() {
   std::optional<integration::VoiceState> told;
+  std::vector<std::pair<std::uint32_t, std::uint8_t>> muffles;
   {
     using kcds::game_client::client;
     using kcds::game_client::network_mutex;
     std::lock_guard<std::mutex> lock(network_mutex);
     if (client) {
       told = client->peer().take_voice_state();
-      for (const auto& [talker, amount] : client->peer().take_voice_muffles()) {
-        if (amount == 0) {
-          muffled.erase(talker);
-        } else {
-          muffled[talker] = float(amount) / 255.0f;
-        }
+      muffles = client->peer().take_voice_muffles();
+    }
+  }
+  if (!muffles.empty()) {
+    std::lock_guard<std::mutex> lock(engine_mutex);
+    for (const auto& [talker, amount] : muffles) {
+      if (amount == 0) {
+        muffled.erase(talker);
+      } else {
+        muffled[talker] = float(amount) / 255.0f;
       }
     }
   }
   if (!told) {
     return;
   }
-  state = *told;
-  have_state = true;
+  bool new_session = false;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex);
+    state = *told;
+    have_state = true;
+    new_session = keyed_session != told->session || keyed_server != told->server_key;
+  }
   Settings values = settings();
   // The network thread takes the network lock, then the engine lock (pump, on_datagram): this never
-  // holds the engine lock while it takes the network lock.
-  if (!state.enabled) {
+  // holds the engine lock while it takes the network lock. Lock order: engine_mutex -> state_mutex.
+  if (!told->enabled) {
     std::lock_guard<std::mutex> lock(engine_mutex);
     make_engine();
     log("VOICE off by the server");
     engine->set_active(false);
     engine->clear_session();
+    std::lock_guard<std::mutex> state_lock(state_mutex);
     keyed_session = 0;
+    keyed_server = {};
     return;
   }
-  const bool new_session = keyed_session != state.session || keyed_server != state.server_key;
   std::array<std::uint8_t, 32> key_bytes{};
   if (new_session) {
     own_keys = kcd2s::voice::make_key_pair();
     kcd2s::voice::Key server{};
-    std::copy(state.server_key.begin(), state.server_key.end(), server.begin());
+    std::copy(told->server_key.begin(), told->server_key.end(), server.begin());
     kcd2s::voice::Key session_key{};
     if (!kcd2s::voice::derive_session_key(own_keys.secret_key, server, own_keys.public_key, server,
                                           session_key)) {
@@ -386,7 +618,7 @@ void take_state() {
     if (!client) {
       return;
     }
-    client->set_voice_endpoint(state.voice_ip, state.voice_port);
+    client->set_voice_endpoint(told->voice_ip, told->voice_port);
     if (!client->peer().send_voice_key(own_public)) {
       return;
     }
@@ -396,14 +628,17 @@ void take_state() {
   if (new_session) {
     engine->set_active(true);
     apply_settings(values);
-    engine->set_session(state.session, key_bytes);
-    keyed_session = state.session;
-    keyed_server = state.server_key;
-    log("VOICE on: session %u", state.session);
+    engine->set_session(told->session, key_bytes);
+    {
+      std::lock_guard<std::mutex> state_lock(state_mutex);
+      keyed_session = told->session;
+      keyed_server = told->server_key;
+    }
+    log("VOICE on: session %u", told->session);
   }
-  engine->set_tier(state.tier, state.ranges[state.tier]);
-  engine->set_muted(state.muted);
-  engine->set_deaf(state.deaf);
+  engine->set_tier(told->tier, told->ranges[told->tier]);
+  engine->set_muted(told->muted);
+  engine->set_deaf(told->deaf);
 }
 
 // The view voice is heard from (listener_place.hpp): from the local player's head, facing as the
@@ -543,6 +778,7 @@ void update_effects() {
   }
   const float rain = kcds::runtime::world::rain_intensity();
   std::vector<std::uint32_t> talkers;
+  std::map<std::uint32_t, float> current_muffled;
   {
     std::lock_guard<std::mutex> lock(engine_mutex);
     if (!engine || !engine->active()) {
@@ -550,6 +786,7 @@ void update_effects() {
     }
     engine->set_room(room);
     talkers = engine->talkers();
+    current_muffled = muffled;
   }
   for (const std::uint32_t talker : talkers) {
     const auto found = remotes.find(talker);
@@ -587,8 +824,8 @@ void update_effects() {
       effect.masking = rain * 0.5f;
     }
     kcds::voice::apply_talker_state(state_of(found->second), effect);
-    const auto gag = muffled.find(talker);
-    if (gag != muffled.end()) {
+    const auto gag = current_muffled.find(talker);
+    if (gag != current_muffled.end()) {
       effect.muffle = std::max(effect.muffle, gag->second);
     }
     // What changes is logged, for the live tests of.
@@ -614,16 +851,35 @@ void update_keys() {
   const bool in_front = game_in_front();
   const bool talk = hooked_test || (in_front && action_held(kTalkAction));
   // Not while the player types or a menu is open: the action may be on a letter or the wheel.
-  const bool tier_key = in_front && !kcds::game_client::ui_owns_input() &&
-                        !kcds::game_client::game_menu_open() && action_held(kTierAction);
+  const bool playing =
+      in_front && !kcds::game_client::ui_owns_input() && !kcds::game_client::game_menu_open();
+  const bool tier_down = action_held(kTierAction);
+  const bool mute_down = action_held(kMuteAction);
+  integration::VoiceState current_state;
+  bool current_have_state = false;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex);
+    current_state = state;
+    current_have_state = have_state;
+  }
+  if (playing && mute_down && !mute_key_was_down && current_have_state && current_state.enabled) {
+    std::uint8_t expected = self_mute_bits.load();
+    std::uint8_t desired = 0;
+    do {
+      desired = expected != 0 ? 0 : kMuteByPlayer;
+    } while (!self_mute_bits.compare_exchange_weak(expected, desired));
+    log("VOICE microphone %s by its key", desired != 0 ? "muted" : "unmuted");
+  }
+  mute_key_was_down = mute_down;
   {
     std::lock_guard<std::mutex> lock(engine_mutex);
     if (engine) {
       engine->set_push_to_talk(talk);
+      engine->set_self_muted(self_mute_bits.load() != 0);
     }
   }
-  if (tier_key && !tier_key_was_down && have_state && state.enabled) {
-    const auto next = std::uint8_t((state.tier + 1) % integration::kVoiceTierCount);
+  if (playing && tier_down && !tier_key_was_down && current_have_state && current_state.enabled) {
+    const auto next = std::uint8_t((current_state.tier + 1) % integration::kVoiceTierCount);
     using kcds::game_client::client;
     using kcds::game_client::network_mutex;
     std::lock_guard<std::mutex> lock(network_mutex);
@@ -631,38 +887,229 @@ void update_keys() {
       client->peer().send_voice_tier(next);
     }
   }
-  tier_key_was_down = tier_key;
+  tier_key_was_down = tier_down;
 }
 
 void show_on_hud() {
   static const char* const kTierNames[] = {"Whisper", "Normal", "Shout"};
   bool talking = false;
+  std::vector<std::uint32_t> talking_ids;
   {
     std::lock_guard<std::mutex> lock(engine_mutex);
-    talking = engine && engine->active() && engine->stats().transmitting;
-  }
-  if (talking != was_talking) {
-    was_talking = talking;
-    log("VOICE %s (%s)", talking ? "transmitting" : "silent",
-        have_state ? kTierNames[state.tier] : "");
-  }
-  // The voice indicator, unless the server shows its own (Voice.setIndicator). The
-  // "own microphone" setting off: it does not light up while the player is heard.
-  indicator::State shown;
-  shown.shown = have_state && state.enabled && state.indicator;
-  shown.tier = state.tier;
-  shown.muted = state.muted;
-  shown.talking = talking && settings().show_own_mic;
-  shown.push_to_talk = !settings().voice_activation;
-  shown.key = push_to_talk_key();
-  shown.level = (std::min)(1.0f, std::sqrt(input_level()) * 2.0f);
-  indicator::set(shown);
-  {
-    std::lock_guard<std::mutex> lock(engine_mutex);
-    heard_now.clear();
     if (engine && engine->active()) {
-      heard_now = engine->talkers();
+      talking = engine->stats().transmitting;
+      talking_ids = engine->talkers();
     }
+  }
+  integration::VoiceState current_state;
+  bool current_have_state = false;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex);
+    current_state = state;
+    current_have_state = have_state;
+    heard_now = std::move(talking_ids);
+  }
+  if (was_talking.exchange(talking) != talking) {
+    log("VOICE %s (%s)", talking ? "transmitting" : "silent",
+        current_have_state && current_state.tier < integration::kVoiceTierCount
+            ? kTierNames[current_state.tier]
+            : "");
+  }
+  const Settings values = settings();
+  // The voice indicator, unless the server shows its own (Voice.setIndicator). If a script
+  // overrides talk mode to any non-PTT mode ('voice' or 'open'), keep the indicator visible so the
+  // player always sees the mic can open without holding the talk key.
+  const bool forced = script_forced_non_ptt();
+  indicator::State shown;
+  shown.shown = current_have_state && current_state.enabled && (current_state.indicator || forced);
+  shown.forced = forced;
+  shown.tier = current_state.tier;
+  shown.muted = current_state.muted;
+  shown.self_muted = self_muted();
+  shown.talking = talking && values.show_own_mic;
+  shown.push_to_talk = values.talk_by == TalkBy::Key && !forced;
+  shown.key = push_to_talk_key();
+  shown.level = meter_of(input_level());
+  indicator::set(shown);
+}
+
+// What a script asked for: non-device settings apply immediately (so exiting open-mic is never
+// delayed), while device-name reopens are throttled by the cooldown. Device names are read here.
+void do_what_scripts_asked() {
+  const std::uint64_t now = GetTickCount64();
+  Settings non_device_values;
+  bool apply_non_device = false;
+  Settings device_values;
+  bool apply_devices = false;
+  {
+    std::lock_guard<std::mutex> lock(settings_mutex);
+    if (script_settings_pending) {
+      script_settings_pending = false;
+      non_device_values = effective_settings_locked();
+      apply_non_device = true;
+    }
+    if (script_devices_pending &&
+        now - script_settings_applied_at >= kScriptReopenCooldownMilliseconds) {
+      script_devices_pending = false;
+      script_settings_applied_at = now;
+      device_values = effective_settings_locked();
+      apply_devices = true;
+    }
+  }
+  if (apply_non_device || apply_devices) {
+    if (apply_non_device && apply_devices) {
+      // Publish forced indicator state before a blocking device reopen can stall the frame.
+      show_on_hud();
+    }
+    std::lock_guard<std::mutex> lock(engine_mutex);
+    if (engine) {
+      engine->set_self_muted(self_mute_bits.load() != 0);
+    }
+    if (apply_non_device) {
+      apply_non_device_settings(non_device_values);
+    }
+    if (apply_devices) {
+      apply_device_settings(device_values);
+    }
+  }
+  if (devices_asked.exchange(false)) {
+    DeviceNames names;
+    bool have_cached = false;
+    {
+      std::lock_guard<std::mutex> lock(device_names_mutex);
+      if (cached_script_devices && now - cached_script_devices_at < kDevicesCacheTtlMilliseconds) {
+        names = *cached_script_devices;
+        have_cached = true;
+      }
+    }
+    if (!have_cached) {
+      names = DeviceNames{input_devices(), output_devices()};
+      std::lock_guard<std::mutex> lock(device_names_mutex);
+      cached_script_devices = names;
+      cached_script_devices_at = now;
+    }
+    std::lock_guard<std::mutex> lock(device_names_mutex);
+    device_names = std::move(names);
+  }
+}
+
+kcd2s::sdk::Value name_list(const std::vector<std::string>& names) {
+  kcd2s::sdk::Value::Array list;
+  for (const std::string& name : names) {
+    list.push_back(kcd2s::sdk::Value(name));
+  }
+  return kcd2s::sdk::Value(std::move(list));
+}
+
+void tell_devices(const std::function<bool(const kcd2s::sdk::Value&)>& send) {
+  using kcd2s::sdk::Value;
+  std::lock_guard<std::mutex> lock(device_names_mutex);
+  if (!device_names) {
+    return;
+  }
+  Value::Map message{{"op", Value(std::string("voiceDevices"))},
+                     {"inputs", name_list(device_names->inputs)},
+                     {"outputs", name_list(device_names->outputs)}};
+  if (send(Value(std::move(message)))) {
+    device_names.reset();
+  }
+}
+
+void tell_level(const std::function<bool(const kcd2s::sdk::Value&)>& send) {
+  const std::uint64_t now = GetTickCount64();
+  const std::uint64_t asked = level_asked_at.load();
+  if (asked == 0 || now - asked > kLevelAskedForMilliseconds) {
+    return;
+  }
+  const std::uint64_t prev = level_told_at.load();
+  if (now - prev < kLevelEveryMilliseconds) {
+    return;
+  }
+  level_told_at.store(now);
+  // Never expose microphone loudness to scripts while the player's own mute is active.
+  const double level = self_muted() ? 0.0 : double(meter_of(input_level()));
+  using kcd2s::sdk::Value;
+  send(Value(Value::Map{{"op", Value(std::string("voiceLevel"))}, {"level", Value(level)}}));
+}
+
+// A number of a script's message, or `fallback` when it has none.
+float number_field(const kcd2s::sdk::Value& message, const char* name, float fallback) {
+  const auto* value = integration::script_field(message, name);
+  if (value && value->tag() == kcd2s::sdk::Tag::Int) {
+    const float result = float(value->as_int());
+    return std::isfinite(result) ? result : fallback;
+  }
+  if (value && value->tag() == kcd2s::sdk::Tag::Double && std::isfinite(value->as_double())) {
+    const float result = float(value->as_double());
+    return std::isfinite(result) ? result : fallback;
+  }
+  return fallback;
+}
+
+void take_script_settings(const kcd2s::sdk::Value& message) {
+  bool non_device_changed = false;
+  bool device_changed = false;
+  std::lock_guard<std::mutex> lock(settings_mutex);
+  read_settings_once();
+  if (const auto* mode = integration::script_field(message, "mode");
+      mode && mode->tag() == kcd2s::sdk::Tag::Str) {
+    if (const auto parsed = parse_mode(mode->as_str())) {
+      script_overlay.talk_by = *parsed;
+      non_device_changed = true;
+    }
+  }
+  if (const auto* input = integration::script_field(message, "inputDevice");
+      input && input->tag() == kcd2s::sdk::Tag::Str &&
+      input->as_str().size() <= kMaxDeviceNameLength) {
+    script_overlay.input_device = input->as_str();
+    device_changed = true;
+  }
+  if (const auto* output = integration::script_field(message, "outputDevice");
+      output && output->tag() == kcd2s::sdk::Tag::Str &&
+      output->as_str().size() <= kMaxDeviceNameLength) {
+    script_overlay.output_device = output->as_str();
+    device_changed = true;
+  }
+  if (const auto* iv = integration::script_field(message, "inputVolume");
+      iv && (iv->tag() == kcd2s::sdk::Tag::Int || iv->tag() == kcd2s::sdk::Tag::Double)) {
+    const float v = number_field(message, "inputVolume", -1.0f);
+    if (std::isfinite(v) && v >= 0.0f) {
+      script_overlay.input_volume = std::clamp(v, 0.0f, 4.0f);
+      non_device_changed = true;
+    }
+  }
+  if (const auto* ov = integration::script_field(message, "outputVolume");
+      ov && (ov->tag() == kcd2s::sdk::Tag::Int || ov->tag() == kcd2s::sdk::Tag::Double)) {
+    const float v = number_field(message, "outputVolume", -1.0f);
+    if (std::isfinite(v) && v >= 0.0f) {
+      script_overlay.output_volume = std::clamp(v, 0.0f, 2.0f);
+      non_device_changed = true;
+    }
+  }
+  if (const auto* sens = integration::script_field(message, "sensitivity");
+      sens && (sens->tag() == kcd2s::sdk::Tag::Int || sens->tag() == kcd2s::sdk::Tag::Double)) {
+    const float v = number_field(message, "sensitivity", -1.0f);
+    if (std::isfinite(v) && v >= 0.0f) {
+      script_overlay.voice_threshold = threshold_of(std::clamp(v, 0.0f, 1.0f));
+      non_device_changed = true;
+    }
+  }
+  if (const auto* ec = integration::script_field(message, "echoCancellation");
+      ec && ec->tag() == kcd2s::sdk::Tag::Bool) {
+    script_overlay.echo_cancellation = ec->as_bool();
+    non_device_changed = true;
+  }
+  if (const auto* nr = integration::script_field(message, "noiseRemoval");
+      nr && nr->tag() == kcd2s::sdk::Tag::Bool) {
+    script_overlay.noise_removal = nr->as_bool();
+    non_device_changed = true;
+  }
+  // Session-only overlay: do NOT write to voice.json. Keep pending flags under settings_mutex.
+  if (non_device_changed) {
+    script_settings_pending = true;
+  }
+  if (device_changed) {
+    script_devices_pending = true;
   }
 }
 
@@ -751,6 +1198,33 @@ void forget_mouths() {
   mouths.forget_all();
 }
 
+bool self_muted() {
+  return self_mute_bits.load() != 0;
+}
+
+float sensitivity_of(float threshold) {
+  if (!std::isfinite(threshold)) {
+    return 0.5f;
+  }
+  return std::clamp((kThresholdHardest - threshold) / (kThresholdHardest - kThresholdEasiest), 0.0f,
+                    1.0f);
+}
+
+float threshold_of(float sensitivity) {
+  if (!std::isfinite(sensitivity)) {
+    return 0.6f;
+  }
+  return kThresholdHardest -
+         std::clamp(sensitivity, 0.0f, 1.0f) * (kThresholdHardest - kThresholdEasiest);
+}
+
+float meter_of(float level) {
+  if (!std::isfinite(level) || level <= 0.0f) {
+    return 0.0f;
+  }
+  return (std::min)(1.0f, std::sqrt(level) * 2.0f);
+}
+
 bool talking_icons_shown() {
   return settings().show_talking_icons;
 }
@@ -761,12 +1235,22 @@ float input_level() {
 }
 
 bool is_talking(std::uint32_t player) {
+  std::lock_guard<std::mutex> lock(state_mutex);
   return std::find(heard_now.begin(), heard_now.end(), player) != heard_now.end();
 }
 
-void pump(const std::function<bool(const kcd2s::sdk::Value&)>& send) {
-  static bool told_any = false;
-  static std::string told;
+void pump(const void* session, const std::function<bool(const kcd2s::sdk::Value&)>& send) {
+  {
+    std::lock_guard<std::mutex> lock(pump_cache_mutex);
+    if (session != pump_told_session) {
+      pump_told_session = session;
+      pump_told_any = false;
+      pump_told_key.clear();
+      level_told_at.store(0);
+    }
+  }
+  tell_devices(send);
+  tell_level(send);
   bool transmitting = false;
   bool microphone = false;
   {
@@ -777,33 +1261,67 @@ void pump(const std::function<bool(const kcd2s::sdk::Value&)>& send) {
       microphone = stats.has_microphone;
     }
   }
-  const bool voice_mode = settings().voice_activation;
-  const bool enabled = have_state && state.enabled;
+  integration::VoiceState current_state;
+  bool current_have_state = false;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex);
+    current_state = state;
+    current_have_state = have_state;
+  }
+  const Settings values = settings();
+  const std::uint8_t mute_bits = self_mute_bits.load();
+  const bool own_mute = mute_bits != 0;
+  const bool player_mute = (mute_bits & kMuteByPlayer) != 0;
+  const bool enabled = current_have_state && current_state.enabled;
   std::ostringstream key;
-  key << enabled << int(state.tier) << state.muted << state.deaf << transmitting << microphone
-      << voice_mode;
-  if (told_any && told == key.str()) {
-    return;
+  key << enabled << int(current_state.tier) << current_state.muted << current_state.deaf
+      << transmitting << microphone << own_mute << player_mute << mode_name(values.talk_by) << '|'
+      << values.input_volume << '|' << values.output_volume << '|' << values.voice_threshold << '|'
+      << values.echo_cancellation << values.noise_removal << '|' << values.input_device << '|'
+      << values.output_device;
+  const std::string key_str = key.str();
+  {
+    std::lock_guard<std::mutex> lock(pump_cache_mutex);
+    if (pump_told_any && pump_told_key == key_str) {
+      return;
+    }
   }
   using kcd2s::sdk::Value;
   Value::Map message{{"op", Value(std::string("voiceState"))},
                      {"enabled", Value(enabled)},
-                     {"tier", Value(std::int64_t(state.tier))},
-                     {"muted", Value(state.muted)},
-                     {"deaf", Value(state.deaf)},
+                     {"tier", Value(std::int64_t(current_state.tier))},
+                     {"muted", Value(current_state.muted)},
+                     {"deaf", Value(current_state.deaf)},
                      {"transmitting", Value(transmitting)},
                      {"hasMicrophone", Value(microphone)},
-                     {"mode", Value(std::string(voice_mode ? "voice" : "push"))}};
+                     {"selfMuted", Value(own_mute)},
+                     {"playerMuted", Value(player_mute)},
+                     {"mode", Value(std::string(mode_name(values.talk_by)))},
+                     {"inputDevice", Value(values.input_device)},
+                     {"outputDevice", Value(values.output_device)},
+                     {"inputVolume", Value(double(values.input_volume))},
+                     {"outputVolume", Value(double(values.output_volume))},
+                     {"sensitivity", Value(double(sensitivity_of(values.voice_threshold)))},
+                     {"echoCancellation", Value(values.echo_cancellation)},
+                     {"noiseRemoval", Value(values.noise_removal)}};
   if (send(Value(std::move(message)))) {
-    told = key.str();
-    told_any = true;
+    std::lock_guard<std::mutex> lock(pump_cache_mutex);
+    if (pump_told_session == session) {
+      pump_told_key = key_str;
+      pump_told_any = true;
+    }
   }
 }
 
 Settings settings() {
   std::lock_guard<std::mutex> lock(settings_mutex);
+  return effective_settings_locked();
+}
+
+Settings saved_settings() {
+  std::lock_guard<std::mutex> lock(settings_mutex);
   read_settings_once();
-  return current;
+  return player_settings;
 }
 
 std::vector<std::string> input_devices() {
@@ -819,33 +1337,74 @@ std::vector<std::string> output_devices() {
 }
 
 void set_settings(const Settings& changed) {
+  Settings effective;
   {
     std::lock_guard<std::mutex> lock(settings_mutex);
-    settings_read = true;
-    current = changed;
-    write_settings(current);
+    read_settings_once();
+    const Settings sanitized = sanitize_settings(changed);
+    player_settings = sanitized;
+    script_overlay = ScriptSettingsOverlay{};
+    script_settings_pending = false;
+    script_devices_pending = false;
+    settings_dirty = true;
+    effective = effective_settings_locked();
   }
   std::lock_guard<std::mutex> lock(engine_mutex);
-  apply_settings(changed);
+  apply_settings(effective);
 }
 
 void session_started(DatagramSender sender) {
   send_datagram.store(sender);
+  reset_pump_cache();
   namespace keybinds = kcds::runtime::keybinds;
   keybinds::add_builtin_group(keybinds::kKcdsGroup, keybinds::kKcdsGroupLabel);
   keybinds::add_builtin_action(kTalkAction, keybinds::kKcdsGroup, "Talk (push to talk)", "mouse4");
   keybinds::add_builtin_action(kTierAction, keybinds::kKcdsGroup, "Whisper, normal or shout", "f9");
+  keybinds::add_builtin_action(kMuteAction, keybinds::kKcdsGroup, "Mute or unmute the microphone",
+                               "f11");
 }
 
 void session_ended() {
-  std::lock_guard<std::mutex> lock(engine_mutex);
-  if (engine) {
-    engine->set_active(false);
-    engine->clear_session();
+  flush_settings_if_dirty();
+  {
+    std::lock_guard<std::mutex> lock(settings_mutex);
+    script_overlay = ScriptSettingsOverlay{};
+    script_settings_pending = false;
+    script_devices_pending = false;
+  }
+  self_mute_bits.fetch_and(static_cast<std::uint8_t>(~kMuteByScript));
+  level_asked_at.store(0);
+  level_told_at.store(0);
+  devices_asked.store(false);
+  {
+    std::lock_guard<std::mutex> lock(device_names_mutex);
+    device_names.reset();
+    cached_script_devices.reset();
+    cached_script_devices_at = 0;
+  }
+  {
+    std::lock_guard<std::mutex> lock(zones_mutex);
+    zones.clear();
+  }
+  reset_pump_cache();
+  {
+    std::lock_guard<std::mutex> lock(engine_mutex);
+    if (engine) {
+      engine->set_active(false);
+      engine->clear_session();
+    }
+    muffled.clear();
+    was_talking.store(false);
   }
   send_datagram.store(nullptr);
-  keyed_session = 0;
-  have_state = false;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex);
+    keyed_session = 0;
+    keyed_server = {};
+    have_state = false;
+    state = {};
+    heard_now.clear();
+  }
 }
 
 void on_datagram(const std::uint8_t* data, std::size_t size) {
@@ -863,12 +1422,18 @@ void say_hello_now_and_then() {
   }
   said_at = now;
   std::lock_guard<std::mutex> lock(engine_mutex);
-  if (engine && engine->active() && keyed_session != 0) {
+  bool has_keyed_session = false;
+  {
+    std::lock_guard<std::mutex> state_lock(state_mutex);
+    has_keyed_session = keyed_session != 0;
+  }
+  if (engine && engine->active() && has_keyed_session) {
     engine->say_hello();
   }
 }
 
 void frame() {
+  flush_settings_if_dirty();
   if (!send_datagram.load()) {
     // No session: no voice moves a mouth. Let go here, on the engine thread: the session's end
     // can come at the process's exit, where the joint queue's lock may be held by a thread that
@@ -878,6 +1443,7 @@ void frame() {
   }
   take_state();
   say_hello_now_and_then();
+  do_what_scripts_asked();
   update_keys();
   update_positions();
   update_effects();
@@ -912,9 +1478,10 @@ bool handle_runtime_message(const kcd2s::sdk::Value& message) {
       const auto& numbers = list->as_array();
       const auto number = [&](std::size_t index) {
         const auto& value = numbers[index];
-        return value.tag() == kcd2s::sdk::Tag::Int      ? float(value.as_int())
-               : value.tag() == kcd2s::sdk::Tag::Double ? float(value.as_double())
-                                                        : 0.0f;
+        const float result = value.tag() == kcd2s::sdk::Tag::Int      ? float(value.as_int())
+                             : value.tag() == kcd2s::sdk::Tag::Double ? float(value.as_double())
+                                                                      : 0.0f;
+        return std::isfinite(result) ? result : 0.0f;
       };
       for (std::size_t at = 0; at + 8 <= numbers.size() && made.size() < 512; at += 8) {
         Zone zone{};
@@ -934,13 +1501,36 @@ bool handle_runtime_message(const kcd2s::sdk::Value& message) {
     return true;
   }
   if (op->as_str() == "voiceSettings") {
-    Settings values = settings();
-    if (const auto* mode = kcd2s::integration::script_field(message, "mode")) {
-      if (mode->tag() == kcd2s::sdk::Tag::Str) {
-        values.voice_activation = mode->as_str() == "voice";
+    take_script_settings(message);
+    return true;
+  }
+  if (op->as_str() == "voiceMute") {
+    const auto* muted = integration::script_field(message, "muted");
+    if (muted && muted->tag() == kcd2s::sdk::Tag::Bool) {
+      if (muted->as_bool()) {
+        self_mute_bits.fetch_or(kMuteByScript);
+      } else {
+        // Scripts may lift only a mute set by a script, never the player's own key mute.
+        self_mute_bits.fetch_and(static_cast<std::uint8_t>(~kMuteByScript));
       }
     }
-    set_settings(values);
+    return true;
+  }
+  if (op->as_str() == "voiceDevicesAsk") {
+    devices_asked.store(true);
+    return true;
+  }
+  if (op->as_str() == "voiceLevelAsk") {
+    level_asked_at.store(GetTickCount64());
+    return true;
+  }
+  if (op->as_str() == "voiceHearSelf") {
+    const float seconds =
+        std::clamp(number_field(message, "seconds", 0.0f), 0.0f, kMostHearSelfSeconds);
+    std::lock_guard<std::mutex> lock(engine_mutex);
+    if (engine) {
+      engine->hear_self(std::uint32_t(seconds * 1000.0f));
+    }
     return true;
   }
   return false;

@@ -180,7 +180,7 @@ void pump_web_views() {
   gate.pointer = kcds::runtime::web::has_input_focus() || kcds::runtime::native_ui::has_focus();
   kcds::runtime::input::pump(session, send, gate);
   kcds::runtime::keybinds::pump(session, send);
-  kcds::runtime::voice::pump(send);
+  kcds::runtime::voice::pump(session, send);
   kcds::runtime::chat::pump(session, send);
   kcds::runtime::action_hints::pump(session, send);
   kcds::runtime::world_map::pump(session, send);
