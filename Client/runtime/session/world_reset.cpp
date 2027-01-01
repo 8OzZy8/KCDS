@@ -44,6 +44,7 @@
 #include "../smart_objects/placed_smart_objects.hpp"
 #include "../gates/gates.hpp"
 #include "../gizmos/gizmos.hpp"
+#include "../hud/held_settings.hpp"
 #include "../nameplates/nameplates.hpp"
 #include "../ground/ground_items.hpp"
 #include "../input/cuffs.hpp"
@@ -181,6 +182,8 @@ void reset_world_replicas(void* entity_system) {
   kcds::runtime::pose_animation::clip_in_place::reset();
   // The game's feet lock as it was (animation/feet_lock.hpp).
   kcds::runtime::animation::feet_lock::reset();
+  // Held HUD settings (SpeakerName, CombatDirections) return to the player's values.
+  kcds::runtime::hud::held_settings::release_all();
   // The cuffs come off; the server cuffs the player again in the next world.
   kcds::runtime::input::cuffs::set_cuffed(false);
   // So does a freeze.

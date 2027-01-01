@@ -11,17 +11,31 @@
 namespace kcds::runtime {
 
 // The int an int variable keeps its value in, read from its GetIVal's code; null for another
-// kind of variable.
+// kind of variable or an unsupported layout.
 inline int* int_variable_value(void* variable) {
   constexpr std::size_t kGetInt = 2;
-  auto** table = *static_cast<void***>(variable);
+  if (!variable) {
+    return nullptr;
+  }
+  void* const* table = *static_cast<void* const* const*>(variable);
+  if (!table) {
+    return nullptr;
+  }
   const auto* code = static_cast<const std::uint8_t*>(table[kGetInt]);
+  if (!code) {
+    return nullptr;
+  }
   const bool reads_pointer = code[0] == 0x48 && code[1] == 0x8B && code[2] == 0x41 &&
                              code[4] == 0x8B && code[5] == 0x00 && code[6] == 0xC3;
   if (!reads_pointer) {
     return nullptr;
   }
-  return *reinterpret_cast<int**>(static_cast<std::uint8_t*>(variable) + code[3]);
+  // x86-64 disp8 is signed; the storage pointer must lie past the vtable and be 8-byte aligned.
+  const std::int8_t disp = static_cast<std::int8_t>(code[3]);
+  if (disp < 8 || (disp & 7) != 0) {
+    return nullptr;
+  }
+  return *reinterpret_cast<int* const*>(static_cast<std::uint8_t*>(variable) + disp);
 }
 
 }  // namespace kcds::runtime
