@@ -43,10 +43,24 @@ class FirstPersonGroup {
     return GroupTurn::Off;
   }
 
+  // Whether the actor's group is off now.
+  bool is_off(const void* actor) const {
+    return actor != nullptr && off_ && actor_ == actor;
+  }
+
   // The head parts after the group was turned off: should the turn itself have made new ones, they
   // are not taken for a rebuilt body.
   void turned_off(std::vector<void*> parts) {
     off_parts_ = std::move(parts);
+  }
+
+  // Forgets the tracked actor and head parts, for example across a world reset.
+  void reset() {
+    actor_ = nullptr;
+    parts_.clear();
+    same_frames_ = 0;
+    off_ = false;
+    off_parts_.clear();
   }
 
  private:

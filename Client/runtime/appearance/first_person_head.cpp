@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "../props/prop_entity.hpp"
+#include "MinHook.h"
 #include "first_person_group.hpp"
 
 namespace kcds::runtime::appearance::first_person_head {
@@ -48,6 +49,7 @@ bool head_out_of_view = false;
 // The view switch, and whether this module turned the FirstPersonView group off with it.
 using ViewSwitch = void(__fastcall*)(void* actor, bool first_person, std::uint8_t detail);
 ViewSwitch view_switch = nullptr;
+bool installed = false;
 FirstPersonGroup group;
 
 template <class Fn>
@@ -136,10 +138,47 @@ void set_first_person_group(void* actor, bool on) {
   bytes[kActorViewDetail] = detail;
 }
 
+// The game calls the switch again for whatever is put on in first person, a visor that closes too,
+// and would hide it with the head. While this module keeps the group off, it stays off.
+void __fastcall guarded_view_switch(void* actor, bool first_person, std::uint8_t detail) {
+  if (first_person && group.is_off(actor)) {
+    auto* bytes = static_cast<std::uint8_t*>(actor);
+    if (bytes[kActorFirstPerson] != 0) {
+      bytes[kActorViewDetail] = detail;
+      return;
+    }
+  }
+  view_switch(actor, first_person, detail);
+}
+
 }  // namespace
 
-void install(void* found) {
-  view_switch = reinterpret_cast<ViewSwitch>(found);
+bool install(void* found) {
+  if (!found) {
+    return false;
+  }
+  if (installed) {
+    return true;
+  }
+  ViewSwitch original = nullptr;
+  if (MH_CreateHook(found, reinterpret_cast<void*>(guarded_view_switch),
+                    reinterpret_cast<void**>(&original)) != MH_OK) {
+    view_switch = reinterpret_cast<ViewSwitch>(found);
+    return false;
+  }
+  view_switch = original;
+  if (MH_EnableHook(found) != MH_OK) {
+    MH_RemoveHook(found);
+    view_switch = reinterpret_cast<ViewSwitch>(found);
+    return false;
+  }
+  installed = true;
+  return true;
+}
+
+void reset() {
+  hidden.clear();
+  group.reset();
 }
 
 void keep(void* actor, void* entity, const float* camera, bool animating, Logger log) {

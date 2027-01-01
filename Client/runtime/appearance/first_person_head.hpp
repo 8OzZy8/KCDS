@@ -25,7 +25,8 @@
 // again. Henry's own head is hidden by the game's group, which stays on under such a camera: the
 // view switch is called with the first person off meanwhile, and its two flags (actor + 2616 and
 // + 2617) are given back at once, so it only turns the group off; and on again when the camera is
-// back at the head.
+// back at the head. The game itself calls the switch again whenever something is put on in first
+// person; those calls are held back while the group is off.
 //
 // Engine thread.
 #pragma once
@@ -34,8 +35,12 @@ namespace kcds::runtime::appearance::first_person_head {
 
 using Logger = void (*)(const char* format, ...);
 
-// The view switch; without it Henry's own head stays hidden under a free camera.
-void install(void* view_switch);
+// Hooks the view switch; false when it could not. Without the switch Henry's own head stays hidden
+// under a free camera.
+bool install(void* view_switch);
+
+// Forgets the actor and head parts remembered from the previous world.
+void reset();
 
 // Every frame in a world: the local actor, its entity, the view camera (a 3x4 world matrix, null
 // when unknown) and whether a script animation runs under the player's own camera. What it hid
