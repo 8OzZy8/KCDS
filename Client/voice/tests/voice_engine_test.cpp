@@ -275,6 +275,141 @@ KCD2S_TEST(voice_engine, a_deaf_listener_and_a_listener_beyond_the_range_hear_no
   KCD2S_CHECK(rms(far_away.heard_left, 0) == 0.0f);
 }
 
+namespace {
+
+struct Mouths {
+  bool mixing = false;
+  LipsyncPose local;
+  std::vector<std::pair<std::uint32_t, LipsyncPose>> remotes;
+};
+
+Mouths mouths_of(const VoiceEngine& engine) {
+  Mouths mouths;
+  mouths.mixing = engine.lipsync_snapshot(mouths.local, mouths.remotes);
+  return mouths;
+}
+
+bool in_range(const LipsyncPose& pose) {
+  for (const float weight : pose.weights) {
+    if (!std::isfinite(weight) || weight < 0.0f || weight > LipsyncTuning{}.max_amp) {
+      return false;
+    }
+  }
+  return pose.weights[viseme::kCloseMax] == 0.0f;
+}
+
+}  // namespace
+
+KCD2S_TEST(voice_engine, a_voice_moves_both_mouths_and_silence_closes_them) {
+  Pair pair;
+  pair.b->set_talker_position(7, Vec3{0.0f, 1.0f, 0.0f});
+  pair.run(50);
+  KCD2S_CHECK(!mouths_of(*pair.a).local.active);
+  KCD2S_CHECK(mouths_of(*pair.b).remotes.empty());
+
+  pair.a->set_push_to_talk(true);
+  pair.run(100);
+  const Mouths talker = mouths_of(*pair.a);
+  KCD2S_CHECK(talker.local.active);
+  KCD2S_CHECK(talker.local.weights[viseme::kJawDrop] > 0.05f);
+  KCD2S_CHECK(in_range(talker.local));
+  const Mouths listener = mouths_of(*pair.b);
+  KCD2S_CHECK(listener.mixing);
+  KCD2S_CHECK(!listener.local.active);
+  KCD2S_CHECK_EQ(listener.remotes.size(), std::size_t{1});
+  if (!listener.remotes.empty()) {
+    KCD2S_CHECK_EQ(listener.remotes[0].first, std::uint32_t{7});
+    KCD2S_CHECK(listener.remotes[0].second.active);
+    KCD2S_CHECK(listener.remotes[0].second.weights[viseme::kJawDrop] > 0.05f);
+    KCD2S_CHECK(in_range(listener.remotes[0].second));
+  }
+
+  // The key up: both mouths close within a second and a half.
+  pair.a->set_push_to_talk(false);
+  pair.run(150);
+  KCD2S_CHECK(!mouths_of(*pair.a).local.active);
+  const Mouths after = mouths_of(*pair.b);
+  KCD2S_CHECK(after.mixing);
+  KCD2S_CHECK(after.remotes.empty());
+}
+
+KCD2S_TEST(voice_engine, a_talker_who_sends_silence_moves_no_mouth) {
+  Pair pair;
+  pair.tone = 0.0f;
+  pair.b->set_talker_position(7, Vec3{0.0f, 1.0f, 0.0f});
+  pair.a->set_push_to_talk(true);
+  pair.run(150);
+  KCD2S_CHECK(!mouths_of(*pair.a).local.active);
+  KCD2S_CHECK(mouths_of(*pair.b).remotes.empty());
+}
+
+KCD2S_TEST(voice_engine, a_muted_talker_and_a_deaf_listener_move_no_mouth) {
+  Pair muted;
+  muted.a->set_muted(true);
+  muted.a->set_push_to_talk(true);
+  muted.run(100);
+  KCD2S_CHECK(!mouths_of(*muted.a).local.active);
+  KCD2S_CHECK(mouths_of(*muted.b).remotes.empty());
+
+  Pair deaf;
+  deaf.a->set_push_to_talk(true);
+  deaf.run(100);
+  KCD2S_CHECK_EQ(mouths_of(*deaf.b).remotes.size(), std::size_t{1});
+  deaf.b->set_deaf(true);
+  deaf.run(20);
+  const Mouths listener = mouths_of(*deaf.b);
+  KCD2S_CHECK(!listener.mixing);
+  KCD2S_CHECK(listener.remotes.empty());
+  // The talker's own mouth still moves: they talk, the listener is the deaf one.
+  KCD2S_CHECK(mouths_of(*deaf.a).local.active);
+
+  // Off, the player's own mouth is closed again.
+  deaf.a->set_active(false);
+  KCD2S_CHECK(!mouths_of(*deaf.a).local.active);
+  KCD2S_CHECK(!mouths_of(*deaf.a).mixing);
+}
+
+KCD2S_TEST(voice_engine, a_wall_muffles_the_voice_but_not_the_mouth) {
+  Pair open;
+  open.b->set_talker_position(7, Vec3{0.0f, 1.0f, 0.0f});
+  open.a->set_push_to_talk(true);
+  open.run(150);
+
+  Pair walled;
+  walled.b->set_talker_position(7, Vec3{0.0f, 9.0f, 0.0f});
+  walled.a->set_push_to_talk(true);
+  walled.run(5);
+  TalkerEffect wall;
+  wall.occlusion = 1.0f;
+  wall.muffle = 1.0f;
+  walled.b->set_talker_effect(7, wall);
+  walled.run(145);
+
+  const Mouths clear = mouths_of(*open.b);
+  const Mouths behind = mouths_of(*walled.b);
+  KCD2S_CHECK_EQ(clear.remotes.size(), std::size_t{1});
+  KCD2S_CHECK_EQ(behind.remotes.size(), std::size_t{1});
+  if (!clear.remotes.empty() && !behind.remotes.empty()) {
+    const float near_jaw = clear.remotes[0].second.weights[viseme::kJawDrop];
+    const float far_jaw = behind.remotes[0].second.weights[viseme::kJawDrop];
+    KCD2S_CHECK(far_jaw > 0.05f);
+    KCD2S_CHECK(std::fabs(near_jaw - far_jaw) < 0.1f);
+  }
+  // The voice itself is quieter there.
+  KCD2S_CHECK(rms(walled.heard_left, 48000) < rms(open.heard_left, 48000) * 0.5f);
+}
+
+KCD2S_TEST(voice_engine, a_forgotten_talker_leaves_no_mouth) {
+  Pair pair;
+  pair.a->set_push_to_talk(true);
+  pair.run(100);
+  KCD2S_CHECK_EQ(mouths_of(*pair.b).remotes.size(), std::size_t{1});
+  pair.b->forget_talker(7);
+  pair.a->set_push_to_talk(false);
+  pair.run(2);
+  KCD2S_CHECK(mouths_of(*pair.b).remotes.empty());
+}
+
 KCD2S_TEST(voice_engine, another_key_and_repeats_are_not_played) {
   Pair pair;
   pair.a->set_push_to_talk(true);

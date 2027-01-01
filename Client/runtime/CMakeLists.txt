@@ -277,6 +277,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES web/icons/tests/icons_test.cpp web/icons/dds_picture.cpp web/icons/png_file.cpp)
   kcd2s_add_test(NAME runtime.voice_listener_place TARGET test_runtime_voice_listener_place
     SOURCES voice/listener_place_test.cpp LIBS kcd2s::core)
+  kcd2s_add_test(NAME runtime.voice_lipsync TARGET test_runtime_voice_lipsync
+    SOURCES voice/tests/voice_lipsync_test.cpp voice/voice_lipsync.cpp LIBS kcds::voice_engine)
   kcd2s_add_test(NAME runtime.hint_width_movie TARGET test_runtime_hint_width_movie
     SOURCES action_hints/hint_width_movie_test.cpp action_hints/hint_width_movie.cpp)
   kcd2s_add_test(NAME runtime.held_map_keys TARGET test_runtime_held_map_keys
@@ -627,7 +629,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
     target_compile_definitions(kcd2s-launch-client PRIVATE KCDS_DEV_BUILD=1)
   endif()
   add_library(kcd2s-game-client SHARED game_client.cpp chat/chat_overlay.cpp
-              voice/voice_client.cpp voice/voice_settings_page.cpp
+              voice/voice_client.cpp voice/voice_lipsync.cpp voice/voice_settings_page.cpp
               voice/voice_settings_page_install.cpp voice/voice_indicator.cpp)
   kcds_version_info(kcd2s-game-client "KCD2-Synced game client" "kcd2s-game-client-v4.dll" VFT_DLL)
   # The test kit's background mode (testing/background_mode.hpp) exists in developer builds only: a

@@ -6,6 +6,7 @@
 
 #include "local_body.hpp"
 #include "../stats/player_stats.hpp"
+#include "../voice/voice_client.hpp"
 
 #include "../architect/local_level_edits.hpp"
 
@@ -390,6 +391,11 @@ void send_local_state(const Frame& frame, bool& sent) {
   kcds::runtime::stash::aim_chests(view_matrix_valid ? view_matrix.data() : nullptr);
   kcds::runtime::appearance::first_person_head::keep(
       local_actor, local_entity, view_matrix_valid ? view_matrix.data() : nullptr, animating, log);
+  // The player's own mouth follows their microphone where the head is seen: the third person, the
+  // photo mode, a free camera. The script's talking style plays its own clip instead.
+  kcds::runtime::voice::keep_own_mouth(local_actor, local_entity,
+                                       !kcds::runtime::player_animation::talking_style().empty(),
+                                       kcds::runtime::appearance::first_person_head::head_hidden());
   input.emplace_back(local::Appearance, kcd2s::integration::appearance_field(worn));
   input.emplace_back(local::BodyParts,
                      kcd2s::integration::body_parts_field(

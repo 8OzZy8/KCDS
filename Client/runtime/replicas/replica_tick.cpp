@@ -653,6 +653,7 @@ void retire_remote_players(const Frame& frame) {
     kcds::runtime::crafting::grinding::forget(it->first);
     kcds::runtime::player_animation::forget_replica_clip(it->first);
     kcds::runtime::player_animation::forget_replica_talking(it->first);
+    kcds::runtime::voice::forget_mouth(it->first);
     kcds::runtime::player_animation::forget_replica_face(it->first);
     kcds::runtime::player_animation::forget_replica_speed(it->first);
     kcds::runtime::animation::feet_lock::forget_replica(it->first);
@@ -738,6 +739,49 @@ void retire_remote_players(const Frame& frame) {
       replica_autonomy_owners.erase(it->second.autonomy_context);
     }
     it = remotes.erase(it);
+  }
+}
+
+void keep_replica_mouths(const MirrorEntities& entities, core::EntityId own, void* entity_system) {
+  const auto player_type = core::type_id("NetworkPlayer");
+  for (const auto& [id, latest] : entities) {
+    if (id == own || latest.type != player_type || latest.fields.size() <= local::PoseValid ||
+        !std::get<bool>(latest.fields[local::PoseValid])) {
+      continue;
+    }
+    const auto it = remotes.find(id);
+    if (it == remotes.end() || it->second.retirement_pending) {
+      continue;
+    }
+    if (latest.fields.size() > local::VisorClosed) {
+      it->second.voice_visor_closed = std::get<bool>(latest.fields[local::VisorClosed]);
+    }
+    void* body = get_entity(entity_system, it->second.engine_id);
+    if (!body) {
+      kcds::runtime::voice::forget_mouth(id);
+      continue;
+    }
+    // A player talking on voice chat moves their mouth on every screen that hears them, with
+    // the voice itself (voice/voice_lipsync.hpp); the script's own style
+    // (Player.setSpeaking) wins. Without a mix here or speech poses on the skeleton, the
+    // canned talking clip loops while they are heard, as before.
+    // Evaluated after appearance/clothing changes and on every frame (resting, light, full,
+    // mounted) so joint IDs are fresh and stationary speakers never freeze.
+    std::string script_style;
+    if (latest.fields.size() > local::AnimationProps) {
+      script_style =
+          parse_animation_props_cached(it->second.animation_props_cache,
+                                       std::get<std::string>(latest.fields[local::AnimationProps]))
+              .talking;
+    }
+    const bool script_talking = !script_style.empty();
+    const bool canned_talking = kcds::runtime::voice::keep_replica_mouth(id, body, script_talking);
+    const std::string voice_talking =
+        !script_talking && canned_talking ? std::string("neutral") : script_style;
+    const bool previous_replay = replaying_animation;
+    replaying_animation = true;
+    kcds::runtime::player_animation::keep_replica_talking(id, body, voice_talking);
+    replaying_animation = previous_replay;
   }
 }
 
@@ -1511,12 +1555,6 @@ void tick_replicas(const Frame& frame, bool& finished) {
         const bool previous_replay = replaying_animation;
         replaying_animation = true;
         kcds::runtime::player_animation::keep_replica_clip(id, entity, parsed.shipped);
-        // A player talking on voice chat moves their mouth on every screen that hears them, as
-        // a script's Player.setSpeaking does; the script's own style wins.
-        const std::string voice_talking =
-            parsed.talking.empty() && kcds::runtime::voice::is_talking(id) ? std::string("neutral")
-                                                                           : parsed.talking;
-        kcds::runtime::player_animation::keep_replica_talking(id, entity, voice_talking);
         kcds::runtime::player_animation::keep_replica_face(
             id, kcds::runtime::body_state::action_controller(it->second.actor),
             parsed.face_fragment, parsed.face_tags);
@@ -1913,6 +1951,8 @@ void tick_replicas(const Frame& frame, bool& finished) {
       }
     }
   }
+  engine_stage = "replica mouths";
+  keep_replica_mouths(entities, own, entity_system);
   tick_native_riders(entities, own, local_actor, actor_system, now);
   if (multiplayer_world_ready.load() && loading_down_since_request.load()) {
     engine_stage = "nameplates";

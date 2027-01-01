@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <mutex>
 #include <unordered_map>
@@ -16,6 +17,9 @@ namespace kcds::runtime::pose_animation::joint_turns {
 namespace {
 
 constexpr std::size_t kSkeletonAnimSlot = 5;
+constexpr std::size_t kDefaultSkeletonSlot = 11;
+constexpr std::size_t kJointCountSlot = 1;
+constexpr int kMaxJoints = 1024;
 constexpr std::size_t kPushPoseModifierSlot = 38;
 constexpr std::size_t kClearSlot = 14;
 constexpr std::size_t kPushOrientationSlot = 9;
@@ -23,6 +27,9 @@ constexpr std::size_t kPushOrientationSlot = 9;
 // the same entry as PushOrientation's with its kind 0 and a position.
 constexpr std::size_t kPushPositionSlot = 8;
 constexpr short kAdditiveRelative = 4;
+// The joint's value in its parent's space is the one given: a face pose's weight is never added
+// to what an animation left on the joint.
+constexpr short kOverrideRelative = 1;
 constexpr unsigned kTopLayer = 15;
 // CCharInstance's place in this frame's animation processing (-1 when it is not queued).
 constexpr std::size_t kProcessingSlot = 2776;
@@ -41,15 +48,19 @@ struct Character {
   // One joint moved by a vector in its parent's space (set_shift), joint -1 for none.
   int shift_joint = -1;
   std::array<float, 3> shift = {0, 0, 0};
+  // Face poses on driver joints (set_facial).
+  std::vector<FacialWeight> facial;
 };
 
 bool has_turns(const Character& state) {
-  return !state.turns.empty() || !state.grip.empty() || state.shift_joint >= 0;
+  return !state.turns.empty() || !state.grip.empty() || state.shift_joint >= 0 ||
+         !state.facial.empty();
 }
 
 using MakeQueue = bool(__fastcall*)(void* unused, SharedPointer* out);
 using StartProcessing = void(__fastcall*)(void* character, void* params);
 using Get = void*(__fastcall*)(void* object);
+using JointCount = std::uint32_t(__fastcall*)(void* skeleton);
 using PushPoseModifier = bool(__fastcall*)(void* animation, unsigned layer, SharedPointer* modifier,
                                            const char* name);
 using Clear = void(__fastcall*)(void* queue);
@@ -148,6 +159,24 @@ void push(void* character, Character& state) {
     slot<PushPosition>(queue, kPushPositionSlot)(queue, unsigned(state.shift_joint),
                                                  kAdditiveRelative, state.shift.data());
   }
+  // The face poses: each driver joint's position x is its weight.
+  if (!state.facial.empty()) {
+    void* skeleton = slot<Get>(character, kDefaultSkeletonSlot)(character);
+    const std::uint32_t raw_count =
+        skeleton ? slot<JointCount>(skeleton, kJointCountSlot)(skeleton) : 0;
+    const int joint_count = raw_count > std::uint32_t(kMaxJoints) ? 0 : int(raw_count);
+    if (joint_count > 0) {
+      for (const FacialWeight& pose : state.facial) {
+        if (pose.joint < 0 || pose.joint >= joint_count || !std::isfinite(pose.weight)) {
+          continue;
+        }
+        const float weight = std::clamp(pose.weight, 0.0f, 1.0f);
+        const std::array<float, 3> position = {weight, 0.0f, 0.0f};
+        slot<PushPosition>(queue, kPushPositionSlot)(queue, unsigned(pose.joint), kOverrideRelative,
+                                                     position.data());
+      }
+    }
+  }
 }
 
 // CCharInstance::StartAnimationProcessing (slot 19): queues the body for this
@@ -236,15 +265,13 @@ void forget(void* character) {
   if (found == characters.end()) {
     return;
   }
-  // A grip or a shift stays with the body (its prop is still in the hand, its clip plays): only
-  // the turns go.
-  if (!found->second.grip.empty() || found->second.shift_joint >= 0) {
-    found->second.turns.clear();
-    update_any();
-    return;
+  // A grip, a shift or face poses stay with the body (its prop is still in the hand, its clip
+  // plays, it talks): only the turns go.
+  found->second.turns.clear();
+  if (!has_turns(found->second)) {
+    release(found->second.queue);
+    characters.erase(found);
   }
-  release(found->second.queue);
-  characters.erase(found);
   update_any();
 }
 
@@ -255,7 +282,7 @@ void forget_grip(void* character) {
     return;
   }
   found->second.grip.clear();
-  if (found->second.turns.empty() && found->second.shift_joint < 0) {
+  if (!has_turns(found->second)) {
     release(found->second.queue);
     characters.erase(found);
   }
@@ -282,7 +309,45 @@ void forget_shift(void* character) {
     return;
   }
   found->second.shift_joint = -1;
-  if (found->second.turns.empty() && found->second.grip.empty()) {
+  if (!has_turns(found->second)) {
+    release(found->second.queue);
+    characters.erase(found);
+  }
+  update_any();
+}
+
+bool set_facial(void* character, std::vector<FacialWeight> weights) {
+  if (!character || !make_queue) {
+    return false;
+  }
+  // A joint id below 0 is no joint of the skeleton.
+  weights.erase(std::remove_if(weights.begin(), weights.end(),
+                               [](const FacialWeight& pose) { return pose.joint < 0; }),
+                weights.end());
+  if (weights.empty()) {
+    forget_facial(character);
+    return true;
+  }
+  bool accepted = false;
+  {
+    std::lock_guard<std::mutex> lock(characters_mutex);
+    if (characters.size() < kMostCharacters || characters.count(character) != 0) {
+      characters[character].facial = std::move(weights);
+      accepted = true;
+    }
+    update_any();
+  }
+  return accepted;
+}
+
+void forget_facial(void* character) {
+  std::lock_guard<std::mutex> lock(characters_mutex);
+  const auto found = characters.find(character);
+  if (found == characters.end()) {
+    return;
+  }
+  found->second.facial.clear();
+  if (!has_turns(found->second)) {
     release(found->second.queue);
     characters.erase(found);
   }

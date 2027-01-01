@@ -42,4 +42,8 @@ void install(void* view_switch);
 // and the body no longer has (rebuilt with another look, another world) is forgotten.
 void keep(void* actor, void* entity, const float* camera, bool animating, Logger log);
 
+// Whether the last keep() wanted the head out of view (first person with the camera at the head,
+// or a script animation under the player's own camera): nobody sees its face then.
+bool head_hidden();
+
 }  // namespace kcds::runtime::appearance::first_person_head

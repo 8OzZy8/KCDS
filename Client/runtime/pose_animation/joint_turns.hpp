@@ -19,6 +19,9 @@
 //   queue + 112          slot 14, Clear
 //   queue + 72           slot 9, PushOrientation(joint, op, const Quat*); op 4 is
 //                        AdditiveRelative: the turn is added in the joint's parent's space
+//   queue + 64           slot 8, PushPosition(joint, op, const Vec3*); op 1 is
+//                        OverrideRelative: the joint's position in its parent's space is the one
+//                        given, whatever the animation put there
 //   layer 15             the top layer: the turns come after every animation of the body (the
 //                        arms are animated on layers above the base one, which would cover them)
 //
@@ -66,6 +69,25 @@ void set_shift(void* character, int joint, const std::array<float, 3>& shift);
 
 // Takes the character's shift away; without turns or a grip it lets go of the queue.
 void forget_shift(void* character);
+
+// A face pose's weight: one of the skeleton's FA_POSE_* driver joints, whose position x the
+// game's face model (the joint pose morph modifier, after the animation layers) reads as the
+// pose's weight and deforms the head's bones by. It does not clamp the weight, so each one is
+// held to 0 to 1 here.
+struct FacialWeight {
+  int joint = 0;
+  float weight = 0.0f;
+};
+
+// The face poses the character's driver joints hold from its next animation processing on (each
+// joint's position set, OverrideRelative, to the weight, 0, 0), after its turns, grip and
+// shift; a new set replaces the one before, none forgets them. Returns false when the hook is
+// not installed or capacity is exhausted. Voice lip-sync (voice/voice_lipsync.hpp) uses it.
+bool set_facial(void* character, std::vector<FacialWeight> weights);
+
+// Takes the character's face poses away; without turns, a grip or a shift it lets go of the
+// queue.
+void forget_facial(void* character);
 
 // The test builds' layer and operation (studioPose's layer and op): any layer below 16, any
 // operation 0 to 4.

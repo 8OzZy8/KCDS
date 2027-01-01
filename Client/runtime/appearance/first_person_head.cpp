@@ -43,6 +43,8 @@ constexpr const char* kEyes[] = {"eye_left", "eye_right"};
 
 // The attachments this module hid, so it shows only those again.
 std::vector<void*> hidden;
+// Whether the last keep() wanted the head out of view.
+bool head_out_of_view = false;
 // The view switch, and whether this module turned the FirstPersonView group off with it.
 using ViewSwitch = void(__fastcall*)(void* actor, bool first_person, std::uint8_t detail);
 ViewSwitch view_switch = nullptr;
@@ -141,6 +143,7 @@ void install(void* found) {
 }
 
 void keep(void* actor, void* entity, const float* camera, bool animating, Logger log) {
+  head_out_of_view = false;
   if (!actor || !entity) {
     return;
   }
@@ -151,6 +154,7 @@ void keep(void* actor, void* entity, const float* camera, bool animating, Logger
   const bool first_person = *(static_cast<std::uint8_t*>(actor) + kActorFirstPerson) != 0;
   // An animation that moves the head away from the first-person camera keeps it hidden.
   const bool wanted = first_person && (animating || camera_at_head(entity, camera));
+  head_out_of_view = wanted;
   std::vector<void*> parts = head_parts(character);
   // Henry's own head: the game's group off while the camera is away from it in first person.
   if (view_switch) {
@@ -195,6 +199,10 @@ void keep(void* actor, void* entity, const float* camera, bool animating, Logger
     log("APPEARANCE first person: %zu head parts shown again", hidden.size());
   }
   hidden.clear();
+}
+
+bool head_hidden() {
+  return head_out_of_view;
 }
 
 }  // namespace kcds::runtime::appearance::first_person_head

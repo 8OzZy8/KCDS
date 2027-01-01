@@ -104,6 +104,7 @@
 #include "../replicas/replica_state.hpp"
 #include "../stats/player_command_binding.hpp"
 #include "../pose_animation/clip_in_place.hpp"
+#include "../voice/voice_client.hpp"
 #include "../world/navmesh_holes.hpp"
 #include "../world/navmesh_paths.hpp"
 #include "../world/trespass.hpp"
@@ -179,6 +180,8 @@ void reset_world_replicas(void* entity_system) {
   // First person and the mode allowed again.
   kcds::runtime::camera::third_person::reset();
   kcds::runtime::pose_animation::clip_in_place::reset();
+  // No mouth keeps the poses its voice gave it.
+  kcds::runtime::voice::forget_mouths();
   // The game's feet lock as it was (animation/feet_lock.hpp).
   kcds::runtime::animation::feet_lock::reset();
   // The cuffs come off; the server cuffs the player again in the next world.

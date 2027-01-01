@@ -55,6 +55,8 @@ constexpr float kSpokenLevel = 0.01f;
 constexpr auto kSpokenHold = std::chrono::milliseconds(250);
 // Without a running mix (no output device, or deaf) the packets alone tell who talks.
 constexpr auto kMixStalled = std::chrono::milliseconds(500);
+// If no capture chunk arrives for this long, the local mouth pose closes instead of freezing.
+constexpr auto kCaptureStale = std::chrono::milliseconds(250);
 // Voice activation: open at this much voice probability, stay open this long after it falls.
 constexpr float kVoiceOpen = 0.6f;
 constexpr int kHangoverFrames = 40;  // 400 ms in 10 ms frames
@@ -117,6 +119,8 @@ struct Talker {
   std::unique_ptr<Spatializer> spatial;
   VoiceFilter filter;
   TalkerEffect effect;
+  // Their mouth, from their voice as it arrived.
+  LipsyncAnalyzer lipsync;
   Vec3 position{};
   bool placed = false;
   float range = 10.0f;
@@ -188,6 +192,13 @@ class VoiceEngine::Impl {
         worker_.join();
       }
       close_devices();
+      {
+        // The capture thread has ended: the player's own mouth starts closed next time.
+        std::lock_guard<std::mutex> lock(local_pose_mutex_);
+        local_lipsync_.reset();
+        local_pose_ = LipsyncPose{};
+        last_capture_ = {};
+      }
       std::lock_guard<std::mutex> lock(mix_mutex_);
       talkers_.clear();
       factory_.reset();
@@ -402,6 +413,8 @@ class VoiceEngine::Impl {
     transmitting_.store(wanted);
     if (!wanted) {
       pending_mono_.clear();
+      // Nothing goes out, so the player's own mouth closes.
+      move_own_mouth(nullptr, kCaptureChunk);
       if (was_sending_) {
         // The encoder's next frame starts clean, not from where the last word ended.
         opus_encoder_ctl(encoder_, OPUS_RESET_STATE);
@@ -412,9 +425,24 @@ class VoiceEngine::Impl {
     was_sending_ = true;
     pending_mono_.insert(pending_mono_.end(), scaled, scaled + kCaptureChunk);
     if (pending_mono_.size() >= kBlockSamples) {
+      // The mouth moves with what the others will hear.
+      move_own_mouth(pending_mono_.data(), kBlockSamples);
       send_block(pending_mono_.data(), std::uint8_t(voice_probability * 255.0f));
       pending_mono_.clear();
     }
+  }
+
+  // The capture thread: the player's own mouth from what is sent (null: silence), kept for
+  // lipsync_snapshot.
+  void move_own_mouth(const float* mono, std::size_t count) {
+    if (mono) {
+      local_lipsync_.process(mono, count);
+    } else {
+      local_lipsync_.silence(count);
+    }
+    std::lock_guard<std::mutex> lock(local_pose_mutex_);
+    local_pose_ = local_lipsync_.pose();
+    last_capture_ = std::chrono::steady_clock::now();
   }
 
   bool wants_to_send(float voice_probability) {
@@ -574,7 +602,14 @@ class VoiceEngine::Impl {
       float decoded[kBlockSamples];
       for (auto it = talkers_.begin(); it != talkers_.end();) {
         Talker& talker = *it->second;
-        if (!deaf_.load() && talker.jitter.ready() && decode_next(talker, decoded)) {
+        const bool playing = !deaf_.load() && talker.jitter.ready() && decode_next(talker, decoded);
+        if (!playing) {
+          // Nothing of theirs this block: their mouth closes as on silence.
+          talker.lipsync.silence(kBlockSamples);
+        } else {
+          // The mouth follows the voice as it was sent, before the wall, the distance and the
+          // helmet take anything from it.
+          talker.lipsync.process(decoded, kBlockSamples);
           if (block_level(decoded) > kSpokenLevel) {
             talker.spoke = now;
           }
@@ -625,7 +660,12 @@ class VoiceEngine::Impl {
         return false;
       }
       talker.silent_blocks += 1;
-      opus_decode_float(talker.decoder, nullptr, 0, decoded, int(kBlockSamples), 0);
+      const int got = opus_decode_float(talker.decoder, nullptr, 0, decoded, int(kBlockSamples), 0);
+      if (got <= 0) {
+        std::memset(decoded, 0, sizeof(float) * kBlockSamples);
+      } else if (std::size_t(got) < kBlockSamples) {
+        std::memset(decoded + got, 0, sizeof(float) * (kBlockSamples - std::size_t(got)));
+      }
       frames_concealed_.fetch_add(1);
       return true;
     }
@@ -645,6 +685,8 @@ class VoiceEngine::Impl {
     }
     if (got <= 0) {
       std::memset(decoded, 0, sizeof(float) * kBlockSamples);
+    } else if (std::size_t(got) < kBlockSamples) {
+      std::memset(decoded + got, 0, sizeof(float) * (kBlockSamples - std::size_t(got)));
     }
     return true;
   }
@@ -715,6 +757,11 @@ class VoiceEngine::Impl {
   bool was_sending_ = false;
   std::uint16_t sequence_ = 0;
   std::vector<float> pending_mono_;
+  // The capture thread's: the player's own mouth. Its pose is copied under local_pose_mutex_.
+  LipsyncAnalyzer local_lipsync_;
+  std::mutex local_pose_mutex_;
+  LipsyncPose local_pose_{};
+  std::chrono::steady_clock::time_point last_capture_{};
 
   std::mutex key_mutex_;
   std::array<std::uint8_t, 32> key_{};
@@ -860,6 +907,32 @@ std::vector<std::uint32_t> VoiceEngine::talkers() const {
     }
   }
   return ids;
+}
+bool VoiceEngine::lipsync_snapshot(
+    LipsyncPose& local_out, std::vector<std::pair<std::uint32_t, LipsyncPose>>& remotes_out) const {
+  {
+    std::lock_guard<std::mutex> lock(impl_->local_pose_mutex_);
+    const auto now = std::chrono::steady_clock::now();
+    const bool fresh = impl_->last_capture_ != std::chrono::steady_clock::time_point{} &&
+                       now - impl_->last_capture_ <= kCaptureStale;
+    local_out = fresh ? impl_->local_pose_ : LipsyncPose{};
+  }
+  remotes_out.clear();
+  remotes_out.reserve(kMaxTalkers);
+  std::lock_guard<std::mutex> lock(impl_->mix_mutex_);
+  const auto now = std::chrono::steady_clock::now();
+  const bool mixing =
+      impl_->active_.load() && !impl_->deaf_.load() && now - impl_->last_mix_ < kMixStalled;
+  if (!mixing) {
+    return false;
+  }
+  for (const auto& [id, talker] : impl_->talkers_) {
+    const LipsyncPose& pose = talker->lipsync.pose();
+    if (pose.active) {
+      remotes_out.emplace_back(id, pose);
+    }
+  }
+  return true;
 }
 void VoiceEngine::on_datagram(const std::uint8_t* data, std::size_t size) {
   impl_->on_datagram(data, size);
