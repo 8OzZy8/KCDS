@@ -482,7 +482,7 @@ KCD2S_TEST(refit, the_joints_of_a_cloth_go_with_its_simulated_vertices) {
   std::vector<std::uint8_t> bytes = small_skin();
   const std::size_t bones = 16 + 3 * 16 + 32;
   const std::size_t second = bones + 584;
-  bytes[second + 312] = 'V';
+  std::memcpy(&bytes[second + 312], "vcloth_0", 8);
   put_f32(bytes, second + 264 + 11 * 4, 1.6f);
   // Its inverse: turned a quarter about the height axis, so the shift is turned as well.
   const Matrix34 bind = {0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1.6f};
@@ -529,7 +529,7 @@ KCD2S_TEST(refit, the_joints_of_a_cloth_go_with_its_simulated_vertices) {
 KCD2S_TEST(refit, a_skirt_is_drawn_wider_from_its_top_down) {
   std::vector<std::uint8_t> bytes = small_skin();
   const std::size_t bones = 16 + 3 * 16 + 32;
-  bytes[bones + 584 + 312] = 'V';
+  std::memcpy(&bytes[bones + 584 + 312], "vcloth_0", 8);
   const std::size_t map = bytes.size() - 24;
   // Both vertices hang on a joint of the cloth, the first 1.3 m lower and to the side.
   put_u16(bytes, map, 1);
@@ -547,6 +547,10 @@ KCD2S_TEST(refit, a_skirt_is_drawn_wider_from_its_top_down) {
   KCD2S_CHECK(std::fabs(skin.positions[0] - 0.1f - 0.02f / std::sqrt(5.0f)) < 1e-4f);
   KCD2S_CHECK(skin.positions[2] == 0.3f);
   KCD2S_CHECK(std::fabs(skin.positions[3]) < 1e-6f && std::fabs(skin.positions[4]) < 1e-6f);
+  // A scarf on a joint of its own is no cloth of the skirt.
+  std::memcpy(&bytes[bones + 584 + 312], "scarf_01", 8);
+  KCD2S_CHECK(read_skin(fit_piece(bytes, his.joints, field, options, simulated), skin));
+  KCD2S_CHECK(std::fabs(skin.positions[0] - 0.1f) < 1e-4f);
 }
 
 KCD2S_TEST(refit, a_pouch_keeps_its_size_and_hangs_outside_her_wider_hips) {
@@ -885,7 +889,7 @@ KCD2S_TEST(refit, the_joints_of_a_raised_hoods_cloth_go_with_its_simulated_verti
   const std::size_t first = 16 + 3 * 16 + 32;
   const std::size_t second = first + 584;
   std::memcpy(&bytes[first + 312], "Head", 4);
-  bytes[second + 312] = 'V';
+  std::memcpy(&bytes[second + 312], "vcloth_0", 8);
   put_f32(bytes, second + 264 + 11 * 4, 1.6f);
   const SkinFile hers = head(kHers, 0.0f);
   BodyField field;

@@ -24,6 +24,9 @@
 
 namespace kcds::runtime::appearance::refit {
 
+// Whether the simulation of the piece's cloth moves the joint, its root too (piece_fit.hpp).
+bool is_cloth(const Joint& joint);
+
 // A joint and the axis its weight turns to the vertical, in the joint's own space.
 struct Swing {
   std::string joint;

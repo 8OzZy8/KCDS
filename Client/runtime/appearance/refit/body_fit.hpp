@@ -317,4 +317,8 @@ enum class Worn { Clothes, Hood, Shoe, Hose };
 std::vector<float> fit(const SkinFile& piece, const Carried& carried, const BodyField& field,
                        Worn worn = Worn::Clothes);
 
+// Brings the vertices that were moved after fit() out of her skin as it does, those with a share.
+void keep_off_skin(const SkinFile& piece, const std::vector<float>& shares, const BodyField& field,
+                   std::vector<float>& places);
+
 }  // namespace kcds::runtime::appearance::refit

@@ -100,9 +100,6 @@ constexpr float kSkinPatch = 0.006f;
 // Bringing a vertex out of her skin: the most rounds and the most it moves.
 constexpr int kOutRounds = 3;
 constexpr float kMostOut = 0.05f;
-// The same on a hand: farther, and two vertices of a glove side by side would come out on two sides
-// of it.
-constexpr float kMostOutOfHand = 0.015f;
 // A foot is at least this large each way, or the body has none.
 constexpr float kLeastFoot = 0.02f;
 // The same for a head and each part of it.
@@ -1307,15 +1304,16 @@ float least_off(float off, float hand, const FieldSettings& settings) {
 
 // A vertex that lies too near to her skin or inside it is brought out along the skin's normal; the
 // deeper it lay inside him, past `sunk`, the less, down to nothing (the inside of a thick piece).
-// That depends on nothing but its place, so vertices two pieces share stay together. What is worn
-// over other clothes keeps a little farther off her than it lay off him, or they would come through
-// it.
+// It comes out on the side it lay on: in a thin hand or arm the skin of the other side can be the
+// nearer one, and vertices side by side would part. All that depends on nothing but its place, so
+// vertices two pieces share stay together. What is worn over other clothes keeps a little farther
+// off her than it lay off him, or they would come through it.
 void bring_out(const Vec3& point, const Hold& hold, const BodyField& field, bool over_clothes,
                Vec3& place) {
   const FieldSettings& settings = field.settings();
   float off = 0.0f;
-  Vec3 normal;
-  if (!field.off_him(point, hold.finger, off, normal)) {
+  Vec3 on_him;
+  if (!field.off_him(point, hold.finger, off, on_him)) {
     return;
   }
   float wanted = least_off(off, hold.hand, settings);
@@ -1324,12 +1322,14 @@ void bring_out(const Vec3& point, const Hold& hold, const BodyField& field, bool
   }
   const float whole = std::clamp(2.0f + off / settings.sunk, 0.0f, 1.0f);
   Vec3 out = place;
-  float left = kMostOut + (kMostOutOfHand - kMostOut) * hold.hand;
+  float left = kMostOut;
+  Vec3 normal;
   for (int round = 0; round < kOutRounds && left > 0.0f; ++round) {
     if (!field.off_her(out, hold.finger, off, normal) || off >= wanted) {
       break;
     }
-    const float push = std::min(wanted - off, left);
+    const float same_side = std::clamp(2.0f * dot(normal, on_him), 0.0f, 1.0f);
+    const float push = std::min(wanted - off, left) * same_side;
     out = plus(out, normal, push);
     left -= push;
   }
@@ -1414,6 +1414,22 @@ std::vector<float> fit(const SkinFile& piece, const Carried& carried, const Body
     out.insert(out.end(), place.begin(), place.end());
   }
   return out;
+}
+
+void keep_off_skin(const SkinFile& piece, const std::vector<float>& shares, const BodyField& field,
+                   std::vector<float>& places) {
+  const std::vector<Hold> holds = holds_of(piece);
+  for (std::size_t vertex = 0; vertex < shares.size(); ++vertex) {
+    if (shares[vertex] <= 0.0f) {
+      continue;
+    }
+    Vec3 point;
+    Vec3 place;
+    std::copy_n(&piece.positions[vertex * 3], 3, point.begin());
+    std::copy_n(&places[vertex * 3], 3, place.begin());
+    bring_out(point, holds[vertex], field, false, place);
+    std::copy(place.begin(), place.end(), places.begin() + std::ptrdiff_t(vertex * 3));
+  }
 }
 
 }  // namespace kcds::runtime::appearance::refit
