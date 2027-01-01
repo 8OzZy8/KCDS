@@ -18,6 +18,7 @@ namespace kcds::runtime::voice::indicator {
 
 struct State {
   bool shown = false;       // voice chat on and the server lets the game show it
+  bool forced = false;      // script forced non-PTT: stay visible even without the watermark
   int tier = 1;             // 0 whisper, 1 normal, 2 shout
   bool muted = false;       // silenced by the server
   bool self_muted = false;  // muted by the player's own key
@@ -31,7 +32,8 @@ struct State {
 void set(const State& state);
 
 // Paints it onto the frame the canvas draws into (between BeginDraw and EndDraw), right of the
-// watermark; nothing while the watermark is not painted. Render thread.
+// watermark; uses a corner fallback when `state.forced` is true and the watermark is absent.
+// Render thread.
 void paint(ID2D1DeviceContext* canvas, float width, float height);
 
 }  // namespace kcds::runtime::voice::indicator

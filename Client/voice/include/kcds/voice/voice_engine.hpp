@@ -113,6 +113,9 @@ class VoiceEngine {
   void set_test_devices(TestSource source, TestSink sink);
   void test_step();
   void test_set_hrtf_allowed(bool allowed);
+  void test_queue_capture(const float* samples, std::size_t count);
+  std::size_t test_process_queued_capture();
+  void test_close_devices();
 
   class Impl;
 

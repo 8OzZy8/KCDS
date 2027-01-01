@@ -509,6 +509,7 @@ self.onmessage = ({ data }) => {
             runtime.entities.disconnect();
             runtime.progression.reset();
             runtime.buffs.reset();
+            runtime.localVoice.resetSession();
           }
         } else {
           try {

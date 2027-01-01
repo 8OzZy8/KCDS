@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -130,7 +131,7 @@ std::vector<std::string> device_options(const std::vector<std::string>& devices)
 }
 
 void add_rows() {
-  const Settings values = kcds::runtime::voice::settings();
+  const Settings values = kcds::runtime::voice::saved_settings();
   shown_inputs = kcds::runtime::voice::input_devices();
   shown_outputs = kcds::runtime::voice::output_devices();
   add_heading("kcds_voice", "Voice chat");
@@ -205,7 +206,7 @@ std::string device_of(const std::vector<std::string>& devices, unsigned choice) 
 
 std::int64_t __fastcall hooked_value_event(void* settings, void* id, float value) {
   const std::string name = id_text(id);
-  Settings values = kcds::runtime::voice::settings();
+  Settings values = kcds::runtime::voice::saved_settings();
   bool ours = true;
   if (name == kBrowserVolume) {
     // Heard at once, as the voice rows are.
@@ -215,11 +216,23 @@ std::int64_t __fastcall hooked_value_event(void* settings, void* id, float value
     camera::setting::set_limits({camera::setting::limits().wheel, value});
     ours = false;
   } else if (name == kVolume) {
-    values.output_volume = value;
+    if (!std::isfinite(value)) {
+      ours = false;
+    } else {
+      values.output_volume = std::clamp(value, 0.0f, 2.0f);
+    }
   } else if (name == kMicVolume) {
-    values.input_volume = value;
+    if (!std::isfinite(value)) {
+      ours = false;
+    } else {
+      values.input_volume = std::clamp(value, 0.0f, 4.0f);
+    }
   } else if (name == kSensitivity) {
-    values.voice_threshold = kcds::runtime::voice::threshold_of(value);
+    if (!std::isfinite(value)) {
+      ours = false;
+    } else {
+      values.voice_threshold = kcds::runtime::voice::threshold_of(std::clamp(value, 0.0f, 1.0f));
+    }
   } else {
     ours = false;
   }
@@ -232,7 +245,7 @@ std::int64_t __fastcall hooked_value_event(void* settings, void* id, float value
 
 std::int64_t __fastcall hooked_choice_event(void* settings, void* id, unsigned choice) {
   const std::string name = id_text(id);
-  Settings values = kcds::runtime::voice::settings();
+  Settings values = kcds::runtime::voice::saved_settings();
   bool ours = true;
   if (name == kModelCuts) {
     if (choice <= unsigned(cut::Quality::Low)) {

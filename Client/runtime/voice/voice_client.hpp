@@ -52,7 +52,9 @@ void on_datagram(const std::uint8_t* data, std::size_t size);
 void frame();
 
 // Network thread, after each tick: tells the resource runtime the state when it changed.
-void pump(const std::function<bool(const kcd2s::sdk::Value&)>& send);
+// `session` identifies the active client and resource runtime generation so a restart replays the
+// current state immediately.
+void pump(const void* session, const std::function<bool(const kcd2s::sdk::Value&)>& send);
 
 // For local::Client::set_local_runtime_handler: true when the message was a voice one.
 //   { op: "voiceSettings", ...any of mode, inputDevice, outputDevice, inputVolume, outputVolume,
@@ -75,6 +77,8 @@ float threshold_of(float sensitivity);
 float meter_of(float level);
 
 Settings settings();
+// The player's own settings as kept in voice.json, without any script session overlay.
+Settings saved_settings();
 void set_settings(const Settings& changed);
 // The microphones and the outputs this computer has, by name.
 std::vector<std::string> input_devices();

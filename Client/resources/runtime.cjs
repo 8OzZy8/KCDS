@@ -1041,6 +1041,7 @@ class BrowserResourceRuntime {
     this.entities.disconnect();
     this.progression.reset();
     this.buffs.reset();
+    this.localVoice.disconnect();
   }
 }
 

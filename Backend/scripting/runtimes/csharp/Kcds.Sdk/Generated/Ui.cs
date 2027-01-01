@@ -15,8 +15,8 @@ namespace Kcds.Ui;
 /// Client only. This player's voice chat: what state it is in, how they talk, their microphone and
 /// speakers, and which rooms change how voices sound. The player sets the same on the game's
 /// Settings &gt; KCDS page, and the keys (talk, range and mute) in the game's controls settings.
-/// Settings are kept on their computer and are the same on every server, so change them only when
-/// the player asks, as on your own settings page. (Client only.)
+/// Changes made by scripts last for the current session only and are never saved to the player's
+/// computer. (Client only.)
 /// </summary>
 public static class LocalVoice
 {
@@ -74,7 +74,8 @@ public static class LocalVoice
     public static string GetMode() => Sdk.Call<string>("ui", "LocalVoice", "getMode");
 
     /// <summary>
-    /// Sets how this player talks, and keeps it on this computer. (Client only.)
+    /// Sets how this player talks for this session only (not saved to this computer). While a script
+    /// selects 'voice' or 'open', the voice indicator stays visible. (Client only.)
     /// </summary>
     /// <param name="mode">'push', 'voice' or 'open'.</param>
     /// <returns>void</returns>
@@ -87,12 +88,13 @@ public static class LocalVoice
     public static JsValue GetSettings() => Sdk.Call<JsValue>("ui", "LocalVoice", "getSettings");
 
     /// <summary>
-    /// Changes some of this player's voice settings, at once, and keeps them on this computer. Throws a
-    /// TypeError on an unknown setting or a bad value and changes nothing. (Client only.)
+    /// Changes some of this player's voice settings for this session only (not saved to this computer;
+    /// restored when the session ends). Throws a TypeError on an unknown setting or a bad value and
+    /// changes nothing. (Client only.)
     /// </summary>
-    /// <param name="changes">Any of: `mode`, as in setMode; `inputDevice` and `outputDevice`, a name from getDevices or '' for the computer's default; `inputVolume`, 0 to 4; `outputVolume`, 0 to 2; `sensitivity` of voice activation, 0 to 1, higher opens for quieter speech; `echoCancellation`, for players on speakers; `noiseRemoval`, which takes out background noise and makes an instrument quieter, so turn it off to play one.</param>
+    /// <param name="changes">Any of: `mode`, as in setMode; `inputDevice` and `outputDevice`, a name from getDevices or '' for the system device; `inputVolume`, 0 to 4; `outputVolume`, 0 to 2; `sensitivity` of voice activation, 0 to 1, higher opens for quieter speech; `echoCancellation`, for players on speakers; `noiseRemoval`, which takes out background noise and makes an instrument quieter, so turn it off to play one.</param>
     /// <returns>void</returns>
-    public static void SetSettings(object? changes = null) => Sdk.Call("ui", "LocalVoice", "setSettings", Sdk.Optional(changes));
+    public static void SetSettings(object? changes) => Sdk.Call("ui", "LocalVoice", "setSettings", changes);
 
     /// <summary>
     /// The names of the microphones and outputs this computer has: a promise of { inputs, outputs },
@@ -103,8 +105,8 @@ public static class LocalVoice
 
     /// <summary>
     /// How loud the microphone is now, 0 to 1, for a meter: call it again and again while you show one.
-    /// The first call starts the measuring and gives 0. It works while the player is muted too. (Client
-    /// only.)
+    /// The first call starts the measuring and gives 0. Returns 0 while the player's own mute is on.
+    /// (Client only.)
     /// </summary>
     /// <returns>number</returns>
     public static double GetInputLevel() => Sdk.Call<double>("ui", "LocalVoice", "getInputLevel");
@@ -117,8 +119,9 @@ public static class LocalVoice
     public static bool IsSelfMuted() => Sdk.Call<bool>("ui", "LocalVoice", "isSelfMuted");
 
     /// <summary>
-    /// Mutes this player's own microphone or lifts that mute, as the mute key does. It does not lift
-    /// the server's. The localVoiceSelfMuted event tells every change. (Client only.)
+    /// Mutes this player's own microphone or lifts a mute that a script set. It cannot lift a mute the
+    /// player set with the mute key, or the server's mute. The localVoiceSelfMuted event tells every
+    /// change. (Client only.)
     /// </summary>
     /// <param name="muted">true to mute, false to be heard again.</param>
     /// <returns>void</returns>

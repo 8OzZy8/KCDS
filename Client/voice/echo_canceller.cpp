@@ -12,6 +12,9 @@ namespace {
 constexpr std::size_t kMaxPlayedFrames = 20;
 
 std::int16_t to_pcm(float sample) {
+  if (!std::isfinite(sample)) {
+    return 0;
+  }
   const float scaled = std::clamp(sample, -1.0f, 1.0f) * 32767.0f;
   return static_cast<std::int16_t>(std::lround(scaled));
 }
@@ -28,8 +31,10 @@ EchoCanceller::EchoCanceller(std::size_t frame, std::size_t tail, int sample_rat
 }
 
 EchoCanceller::~EchoCanceller() {
+  std::lock_guard<std::mutex> lock(mutex_);
   if (state_) {
     speex_echo_state_destroy(state_);
+    state_ = nullptr;
   }
 }
 
@@ -43,19 +48,17 @@ void EchoCanceller::played(const float* samples, std::size_t count) {
 }
 
 void EchoCanceller::cancel(float* samples) {
+  std::lock_guard<std::mutex> lock(mutex_);
   if (!state_) {
     return;
   }
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    for (std::size_t i = 0; i < frame_; ++i) {
-      float reference = 0.0f;
-      if (!played_.empty()) {
-        reference = played_.front();
-        played_.pop_front();
-      }
-      reference_[i] = to_pcm(reference);
+  for (std::size_t i = 0; i < frame_; ++i) {
+    float reference = 0.0f;
+    if (!played_.empty()) {
+      reference = played_.front();
+      played_.pop_front();
     }
+    reference_[i] = to_pcm(reference);
   }
   for (std::size_t i = 0; i < frame_; ++i) {
     microphone_[i] = to_pcm(samples[i]);

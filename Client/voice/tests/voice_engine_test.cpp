@@ -1,9 +1,11 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <limits>
 #include <map>
+#include <thread>
 #include <vector>
 
 #include "jitter_buffer.hpp"
@@ -610,4 +612,183 @@ KCD2S_TEST(voice_effects, outdoors_adds_nothing_and_a_church_rings_on) {
   for (const float sample : quiet_left) {
     KCD2S_CHECK(std::isfinite(sample) && std::fabs(sample) < 2.0f);
   }
+}
+
+KCD2S_TEST(voice_engine, queued_capture_is_discarded_across_privacy_transitions) {
+  Pair pair;
+  pair.a->set_mode(TalkMode::OpenMicrophone);
+  pair.a->set_self_muted(true);
+  std::vector<float> loud(960, 0.3f);
+  pair.a->test_queue_capture(loud.data(), loud.size());
+  pair.a->set_self_muted(false);
+  KCD2S_CHECK_EQ(pair.a->test_process_queued_capture(), std::size_t{0});
+  KCD2S_CHECK_EQ(pair.a->stats().frames_sent, std::uint64_t{0});
+
+  pair.a->hear_self(60000);
+  pair.a->test_queue_capture(loud.data(), loud.size());
+  pair.a->hear_self(0);
+  KCD2S_CHECK_EQ(pair.a->test_process_queued_capture(), std::size_t{0});
+  KCD2S_CHECK_EQ(pair.a->stats().frames_sent, std::uint64_t{0});
+
+  pair.a->set_muted(true);
+  pair.a->test_queue_capture(loud.data(), loud.size());
+  pair.a->set_muted(false);
+  KCD2S_CHECK_EQ(pair.a->test_process_queued_capture(), std::size_t{0});
+  KCD2S_CHECK_EQ(pair.a->stats().frames_sent, std::uint64_t{0});
+
+  pair.a->set_mode(TalkMode::PushToTalk);
+  pair.a->test_queue_capture(loud.data(), loud.size());
+  pair.a->set_mode(TalkMode::OpenMicrophone);
+  KCD2S_CHECK_EQ(pair.a->test_process_queued_capture(), std::size_t{0});
+  KCD2S_CHECK_EQ(pair.a->stats().frames_sent, std::uint64_t{0});
+}
+
+KCD2S_TEST(voice_engine, hear_self_is_not_suppressed_by_echo_cancellation) {
+  Pair pair;
+  std::vector<float> own;
+  double phase = 0.0;
+  pair.a->set_test_devices(
+      [&phase](float* out, std::size_t count) {
+        for (std::size_t i = 0; i < count; ++i) {
+          out[i] = 0.25f * float(std::sin(phase));
+          phase += 2.0 * 3.14159265 * 440.0 / 48000.0;
+        }
+      },
+      [&own](const float* stereo, std::size_t count) {
+        own.insert(own.end(), stereo, stereo + count * 2);
+      });
+  pair.a->set_noise_removal(false);
+  pair.a->set_echo_cancellation(true);
+  pair.a->set_push_to_talk(true);
+  pair.a->hear_self(60000);
+  pair.run(120);
+  KCD2S_CHECK_EQ(pair.a->stats().frames_sent, std::uint64_t{0});
+  KCD2S_CHECK(rms(own, own.size() / 2) > 0.05f);
+}
+
+KCD2S_TEST(voice_echo, cancel_reset_and_played_are_thread_safe_and_nan_safe) {
+  EchoCanceller canceller(480, 9600, 48000);
+  std::atomic<bool> stop{false};
+  std::thread player([&] {
+    std::vector<float> played(480, 0.2f);
+    played[0] = std::numeric_limits<float>::quiet_NaN();
+    while (!stop.load()) {
+      canceller.played(played.data(), played.size());
+    }
+  });
+  std::thread resetter([&] {
+    while (!stop.load()) {
+      canceller.reset();
+    }
+  });
+  std::vector<float> mic(480, 0.25f);
+  for (int i = 0; i < 200; ++i) {
+    mic[0] = std::numeric_limits<float>::quiet_NaN();
+    mic[1] = std::numeric_limits<float>::infinity();
+    canceller.cancel(mic.data());
+    for (const float sample : mic) {
+      KCD2S_CHECK(std::isfinite(sample));
+    }
+  }
+  stop.store(true);
+  player.join();
+  resetter.join();
+}
+
+KCD2S_TEST(voice_engine, non_finite_parameters_are_ignored_and_session_end_clears_loopback) {
+  Pair pair;
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  pair.a->set_input_volume(nan);
+  pair.a->set_output_volume(inf);
+  pair.a->set_voice_threshold(nan);
+  pair.a->set_voice_threshold(5.0f);
+  pair.a->set_voice_threshold(-2.0f);
+
+  std::vector<float> own;
+  pair.a->set_test_devices(
+      [](float* out, std::size_t count) {
+        std::fill(out, out + count, 0.2f);
+        out[0] = std::numeric_limits<float>::quiet_NaN();
+      },
+      [&own](const float* stereo, std::size_t count) {
+        own.insert(own.end(), stereo, stereo + count * 2);
+      });
+  pair.a->set_noise_removal(false);
+  pair.a->set_mode(TalkMode::OpenMicrophone);
+  pair.a->hear_self(30000);
+  pair.run(20);
+  pair.a->clear_session();
+  pair.a->set_session(503, pair.key_a);
+  own.clear();
+  pair.run(30);
+  // After clear_session() + new session, loopback is gone and output stays silent & finite.
+  KCD2S_CHECK(rms(own, 0) < 0.001f);
+  KCD2S_CHECK(pair.a->stats().frames_sent > 0u);
+  for (const float sample : own) {
+    KCD2S_CHECK(std::isfinite(sample));
+  }
+}
+
+KCD2S_TEST(voice_engine, expired_hear_self_still_flushes_queued_capture) {
+  Pair pair;
+  pair.a->set_mode(TalkMode::OpenMicrophone);
+  std::vector<float> loud(960, 0.3f);
+  pair.a->hear_self(20);
+  pair.a->test_queue_capture(loud.data(), loud.size());
+  // Simulate the worker waking up only after hear_self_until_ has expired.
+  std::this_thread::sleep_for(std::chrono::milliseconds(40));
+  KCD2S_CHECK_EQ(pair.a->test_process_queued_capture(), std::size_t{0});
+  KCD2S_CHECK_EQ(pair.a->stats().frames_sent, std::uint64_t{0});
+}
+
+KCD2S_TEST(voice_engine, non_finite_capture_samples_are_sanitized_before_rnnoise_and_meter) {
+  Pair pair;
+  pair.a->set_mode(TalkMode::OpenMicrophone);
+  pair.a->set_noise_removal(true);
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  std::vector<float> bad(480, nan);
+  bad[1] = inf;
+  bad[2] = -inf;
+  pair.a->test_queue_capture(bad.data(), bad.size());
+  KCD2S_CHECK_EQ(pair.a->test_process_queued_capture(), std::size_t{1});
+  const float level = pair.a->stats().input_level;
+  KCD2S_CHECK(std::isfinite(level));
+  KCD2S_CHECK_EQ(level, 0.0f);
+  // After sanitizing bad samples, normal capture still produces finite output.
+  std::vector<float> good(960, 0.1f);
+  pair.a->test_queue_capture(good.data(), good.size());
+  KCD2S_CHECK_EQ(pair.a->test_process_queued_capture(), std::size_t{2});
+  KCD2S_CHECK(std::isfinite(pair.a->stats().input_level));
+}
+
+KCD2S_TEST(voice_engine, close_devices_preserves_hear_self_deadline_and_clears_buffers) {
+  Pair pair;
+  std::vector<float> own;
+  pair.a->set_test_devices(
+      [](float* out, std::size_t count) { std::fill(out, out + count, 0.25f); },
+      [&own](const float* stereo, std::size_t count) {
+        own.insert(own.end(), stereo, stereo + count * 2);
+      });
+  pair.a->set_noise_removal(false);
+  pair.a->set_mode(TalkMode::OpenMicrophone);
+  pair.a->hear_self(60000);
+  pair.run(20);
+  KCD2S_CHECK_EQ(pair.a->stats().frames_sent, std::uint64_t{0});
+  std::vector<float> queued(960, 0.3f);
+  pair.a->test_queue_capture(queued.data(), queued.size());
+
+  // Device reopen closes devices; stale FIFOs clear, but hear_self must stay active.
+  pair.a->test_close_devices();
+  KCD2S_CHECK_EQ(pair.a->test_process_queued_capture(), std::size_t{0});
+  own.clear();
+  pair.run(30);
+  KCD2S_CHECK_EQ(pair.a->stats().frames_sent, std::uint64_t{0});
+  KCD2S_CHECK(rms(own, own.size() / 2) > 0.05f);
+
+  // Explicit hear_self(0) ends private loopback and resumes sending.
+  pair.a->hear_self(0);
+  pair.run(30);
+  KCD2S_CHECK(pair.a->stats().frames_sent > 0u);
 }

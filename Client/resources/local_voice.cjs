@@ -13,6 +13,8 @@ const ROOMS = Object.freeze(['outdoors', 'hut', 'tavern', 'hall', 'church', 'dun
 const MAX_ZONES = 512;
 const MAX_DEVICE_NAME = 256;
 const MAX_HEAR_SECONDS = 30;
+const MAX_PENDING_DEVICES = 32;
+const DEVICES_TIMEOUT_MILLISECONDS = 5000;
 // The game client tells the level for 3 seconds after it was asked.
 const LEVEL_ASK_MILLISECONDS = 1000;
 
@@ -109,10 +111,18 @@ function flatZones(zones) {
 }
 
 class ResourceLocalVoice {
-  constructor({ send, emit, now = Date.now }) {
+  constructor({
+    send,
+    emit,
+    now = Date.now,
+    setTimer = (fn, ms) => setTimeout(fn, ms),
+    clearTimer = (t) => clearTimeout(t),
+  }) {
     this.send = send;
     this.emit = emit;
     this.now = now;
+    this.setTimer = setTimer;
+    this.clearTimer = clearTimer;
     this.state = {
       enabled: false,
       tier: 1,
@@ -122,6 +132,8 @@ class ResourceLocalVoice {
       hasMicrophone: false,
     };
     this.selfMuted = false;
+    this.playerMuted = false;
+    this.scriptMuted = false;
     this.settings = {
       mode: 'push',
       inputDevice: '',
@@ -134,6 +146,7 @@ class ResourceLocalVoice {
     };
     this.level = 0;
     this.levelAskedAt = -Infinity;
+    this.levelReceivedAt = -Infinity;
     this.waitingForDevices = [];
   }
 
@@ -153,13 +166,24 @@ class ResourceLocalVoice {
         this.settings[name] = message[name];
       }
     }
-    this.setSelfMuted(message.selfMuted === true);
+    if (Object.hasOwn(message, 'playerMuted')) {
+      this.playerMuted = message.playerMuted === true;
+    }
+    const nextSelfMuted = message.selfMuted === true;
+    if (!nextSelfMuted) {
+      this.playerMuted = false;
+      this.scriptMuted = false;
+    }
+    this.applySelfMuted(nextSelfMuted);
     if (before !== this.state.transmitting) {
       this.emit('localVoiceTransmitting', [this.state.transmitting]);
     }
   }
 
-  setSelfMuted(muted) {
+  applySelfMuted(muted) {
+    if (muted) {
+      this.level = 0;
+    }
     if (this.selfMuted !== muted) {
       this.selfMuted = muted;
       this.emit('localVoiceSelfMuted', [muted]);
@@ -168,7 +192,12 @@ class ResourceLocalVoice {
 
   // { op: 'voiceLevel', level } from the game client.
   receiveLevel(message) {
-    this.level = Number.isFinite(message.level) ? message.level : 0;
+    this.levelReceivedAt = this.now();
+    if (this.selfMuted) {
+      this.level = 0;
+      return;
+    }
+    this.level = Number.isFinite(message.level) ? Math.max(0, Math.min(1, message.level)) : 0;
   }
 
   // { op: 'voiceDevices', inputs, outputs } from the game client: everyone who asked gets them.
@@ -177,14 +206,64 @@ class ResourceLocalVoice {
       Array.isArray(list) ? list.filter((name) => typeof name === 'string') : [];
     const waiting = this.waitingForDevices;
     this.waitingForDevices = [];
-    for (const resolve of waiting) {
-      resolve({ inputs: names(message.inputs), outputs: names(message.outputs) });
+    for (const entry of waiting) {
+      this.clearTimer(entry.timer);
+      entry.resolve({ inputs: names(message.inputs), outputs: names(message.outputs) });
     }
   }
 
+  rejectPendingDevices(reason) {
+    const waiting = this.waitingForDevices;
+    this.waitingForDevices = [];
+    for (const entry of waiting) {
+      this.clearTimer(entry.timer);
+      entry.reject(reason);
+    }
+  }
+
+  // Called on entitySession changes: drop stale pending device requests and meter values without
+  // wiping already-replayed native voice state (enabled, hasMicrophone, settings, mute flags).
+  resetSession() {
+    this.rejectPendingDevices(new Error('Resource session disconnected'));
+    this.level = 0;
+    this.levelAskedAt = -Infinity;
+    this.levelReceivedAt = -Infinity;
+  }
+
+  disconnect() {
+    this.resetSession();
+    this.state = {
+      enabled: false,
+      tier: 1,
+      muted: false,
+      deaf: false,
+      transmitting: false,
+      hasMicrophone: false,
+    };
+    this.scriptMuted = false;
+  }
+
   askForDevices() {
-    return new Promise((resolve) => {
-      this.waitingForDevices.push(resolve);
+    if (this.waitingForDevices.length >= MAX_PENDING_DEVICES) {
+      return Promise.reject(new Error('Too many pending LocalVoice.getDevices requests'));
+    }
+    return new Promise((resolve, reject) => {
+      const entry = {
+        resolve,
+        reject,
+        timer: null,
+      };
+      entry.timer = this.setTimer(() => {
+        const index = this.waitingForDevices.indexOf(entry);
+        if (index >= 0) {
+          this.waitingForDevices.splice(index, 1);
+          entry.reject(new Error('LocalVoice.getDevices timed out'));
+        }
+      }, DEVICES_TIMEOUT_MILLISECONDS);
+      if (entry.timer && typeof entry.timer.unref === 'function') {
+        entry.timer.unref();
+      }
+      this.waitingForDevices.push(entry);
       if (this.waitingForDevices.length === 1) {
         this.send({ op: 'voiceDevicesAsk' });
       }
@@ -192,14 +271,18 @@ class ResourceLocalVoice {
   }
 
   inputLevel() {
+    if (this.selfMuted) {
+      this.level = 0;
+      return 0;
+    }
     const now = this.now();
     if (now - this.levelAskedAt >= LEVEL_ASK_MILLISECONDS) {
-      // A level from an earlier look is no longer true.
-      if (now - this.levelAskedAt >= 3 * LEVEL_ASK_MILLISECONDS) {
-        this.level = 0;
-      }
       this.levelAskedAt = now;
       this.send({ op: 'voiceLevelAsk' });
+    }
+    // Expire based on the last response received, not the last request sent.
+    if (now - this.levelReceivedAt >= 3 * LEVEL_ASK_MILLISECONDS) {
+      this.level = 0;
     }
     return this.level;
   }
@@ -247,8 +330,14 @@ class ResourceLocalVoice {
         if (typeof muted !== 'boolean') {
           throw new TypeError('LocalVoice.setSelfMuted takes true or false');
         }
-        voice.setSelfMuted(muted);
+        voice.scriptMuted = muted;
+        // Post to the native runtime BEFORE emitting so reentrant listeners preserve command order.
         voice.send({ op: 'voiceMute', muted });
+        if (muted) {
+          voice.applySelfMuted(true);
+        } else if (!voice.playerMuted) {
+          voice.applySelfMuted(false);
+        }
       },
       hearSelf(seconds) {
         if (!Number.isFinite(seconds) || seconds < 0 || seconds > MAX_HEAR_SECONDS) {

@@ -309,14 +309,14 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved) {
       CloseHandle(t);
   } else if (reason == DLL_PROCESS_DETACH && reserved) {
     // ExitProcess has terminated other threads and holds the loader lock.
-    // Do not run thread-joining destructors here. Windows closes our job handles
-    // during process teardown and kills the owned resource-process tree.
+    // Do not run thread-joining destructors or acquire voice mutexes / flush settings files here.
+    // Windows closes our job handles during process teardown and kills the owned resource-process
+    // tree.
     // Tell the server this player left so others remove the avatar at once instead of after the
     // inactivity timeout. disconnect() is lock-free, allocation-free and non-blocking; it must not
     // take network_mutex here because a terminated thread may still own it.
     // The game may close before the client exists (a store copy that starts itself again).
     if (client) {
-      kcds::runtime::voice::session_ended();
       client->disconnect();
     }
     client.release();
