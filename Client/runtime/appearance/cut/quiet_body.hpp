@@ -9,16 +9,37 @@ class QuietBody {
   // Every frame: whether a skin was asked for since the frame before, and whether the game dresses
   // the body.
   void frame(bool asked, bool dressed) {
-    frames_ = asked && !dressed ? frames_ + 1 : 0;
+    if (!asked) {
+      frames_ = 0;
+      waited_ = 0;
+      return;
+    }
+    if (dressed) {
+      frames_ = 0;
+    } else if (frames_ < kFrames) {
+      ++frames_;
+    }
+    // Changing clothes can restart the quiet period, but cannot extend the wait forever.
+    if (quiet()) {
+      waited_ = 0;
+    } else if (waited_ < kMostQuietWaitFrames) {
+      ++waited_;
+    }
   }
 
   bool quiet() const {
-    return frames_ >= kFrames;
+    return frames_ == kFrames;
+  }
+
+  bool timed_out() const {
+    return waited_ == kMostQuietWaitFrames;
   }
 
  private:
   static constexpr int kFrames = 5;
+  static constexpr int kMostQuietWaitFrames = 30;
   int frames_ = 0;
+  int waited_ = 0;
 };
 
 }  // namespace kcds::runtime::appearance::cut

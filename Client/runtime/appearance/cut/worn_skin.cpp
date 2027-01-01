@@ -8,6 +8,7 @@
 #include <cstring>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "../../core/log.hpp"
 #include "../../core/natives.hpp"
@@ -145,9 +146,25 @@ void ready_shapes(void* attachment, void* skin,
   }
 }
 
-void drop(const Next& next) {
-  if (binding::named_attachment(next.manager, next.name.c_str())) {
-    binding::remove(next.manager, next.name.c_str());
+void drop(void* manager, const std::string& name) {
+  if (binding::named_attachment(manager, name.c_str())) {
+    binding::remove(manager, name.c_str());
+  }
+}
+
+template <typename Predicate>
+void drop_if(Predicate should_drop) {
+  // Removing an attachment can call back into us. Finish changing the map first.
+  std::vector<Next> removed;
+  std::erase_if(nexts, [&](auto& entry) {
+    if (!should_drop(entry.second)) {
+      return false;
+    }
+    removed.push_back(std::move(entry.second));
+    return true;
+  });
+  for (const Next& next : removed) {
+    drop(next.manager, next.name);
   }
 }
 
@@ -159,9 +176,13 @@ bool being_dressed(void* manager) {
     if (!attachment) {
       break;
     }
-    if (skin_interface(attachment) && name_of(attachment).rfind(kOurPrefix, 0) != 0 &&
-        (binding::leaving(attachment) ||
-         slot<GetState>(attachment, kAttachmentState)(attachment) < kTableTaken)) {
+    if (!skin_interface(attachment) || !binding::bound_object(attachment) ||
+        name_of(attachment).rfind(kOurPrefix, 0) == 0) {
+      continue;
+    }
+    // Clearing a binding leaves an empty skin attachment in state zero.
+    const auto state = slot<GetState>(attachment, kAttachmentState)(attachment);
+    if ((state > 0 && state < kTableTaken) || binding::leaving(attachment)) {
       return true;
     }
   }
@@ -218,6 +239,7 @@ void heed_dressing(void* manager) {
     return;
   }
   Swapped& body = swapped[manager];
+  body.seen = true;
   body.heeded = true;
   const bool asked = std::exchange(body.asked, false);
   const bool beside = std::any_of(nexts.begin(), nexts.end(), [manager](const auto& entry) {
@@ -230,20 +252,15 @@ void heed_dressing(void* manager) {
   }
   // The game makes one skeleton for every skin on the body, those beside its pieces too. The new
   // clothes do not fit one made with the skins of the old ones, and it takes them off for good.
-  std::erase_if(nexts, [manager](const auto& entry) {
-    const bool there = entry.second.manager == manager;
-    if (there) {
-      drop(entry.second);
-    }
-    return there;
-  });
+  drop_if([manager](const Next& next) { return next.manager == manager; });
 }
 
 bool ready(const Worn& worn, void* skin) {
   Swapped& body = swapped[worn.manager];
   body.asked = true;
   if (body.heeded && !body.quiet.quiet()) {
-    return false;
+    // On timeout let the caller swap directly without adding a skin while the game dresses it.
+    return body.quiet.timed_out();
   }
   const std::string name = next_name(worn.attachment);
   Next& next = nexts[worn.attachment];
@@ -263,8 +280,8 @@ bool ready(const Worn& worn, void* skin) {
   if (skin_in(beside) != skin) {
     if (!binding::bind(beside, skin)) {
       // An empty one would keep the game from dressing the body.
-      drop(next);
       next.frames = kMostFramesToReady + 1;
+      drop(worn.manager, name);
       return true;
     }
     binding::hide(beside);
@@ -276,13 +293,8 @@ void drop_unasked(void* manager) {
   if (const auto body = swapped.find(manager); body != swapped.end()) {
     body->second.seen = true;
   }
-  std::erase_if(nexts, [manager](auto& entry) {
-    Next& next = entry.second;
-    if (next.manager != manager || std::exchange(next.asked, false)) {
-      return false;
-    }
-    drop(next);
-    return true;
+  drop_if([manager](Next& next) {
+    return next.manager == manager && !std::exchange(next.asked, false);
   });
 }
 
@@ -318,10 +330,9 @@ bool swap(Worn& worn, void* skin, const std::string& path) {
   if (bound && !binding::draw_now(worn.manager, worn.attachment)) {
     game_client::log("CUT %s: its new skin is drawn some frames late", worn.path.c_str());
   }
-  if (const auto next = nexts.find(worn.attachment); next != nexts.end()) {
+  if (auto next = nexts.extract(worn.attachment); !next.empty()) {
     // The skin has its table from here on, so the one beside may go.
-    drop(next->second);
-    nexts.erase(next);
+    drop(next.mapped().manager, next.mapped().name);
   }
   return bound;
 }
