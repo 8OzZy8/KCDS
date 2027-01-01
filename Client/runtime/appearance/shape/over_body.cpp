@@ -28,6 +28,9 @@ constexpr float kFaces = 0.3f;
 constexpr float kMostAtRim = 0.002f;
 // Farther than this no cloth is moved out: it is not the triangles that lag there.
 constexpr float kMostOut = 0.025f;
+// What lies on cloth goes with that of it as near as this, metres: the cloth is moved out by its
+// corners, one far and the next not at all.
+constexpr float kBeside = 0.04f;
 // Corners are moved out along the ways of several places, which can leave a little to do.
 constexpr int kRounds = 8;
 
@@ -223,6 +226,133 @@ void keep_over_body(const cut::SkinSurface& body, const std::vector<PartMoves>& 
     for (std::size_t vertex = 0; vertex < part.moves.size(); ++vertex) {
       const std::uint32_t first = over.firsts[vertex];
       part.moves[vertex] = moved(part.moves[vertex], further[first], gives[first]);
+    }
+  }
+}
+
+namespace {
+
+// A vertex of the cloth and its share in something.
+using Share = std::pair<std::size_t, float>;
+
+std::size_t nearest_to(const Vector3& place, const std::vector<float>& positions) {
+  std::size_t nearest = 0;
+  float least = INFINITY;
+  for (std::size_t vertex = 0; vertex < positions.size() / 3; ++vertex) {
+    const float distance = length_of(minus(place_at(positions, vertex), place));
+    if (distance < least) {
+      least = distance;
+      nearest = vertex;
+    }
+  }
+  return nearest;
+}
+
+// The cloth around its vertex `middle`, the nearer the more. All shares make 1.
+std::vector<Share> around(const cut::SkinSurface& cloth, std::size_t middle) {
+  const Vector3 place = place_at(cloth.positions, middle);
+  std::vector<Share> shares;
+  float all = 0.0f;
+  for (std::size_t vertex = 0; vertex < cloth.positions.size() / 3; ++vertex) {
+    const float share = 1.0f - length_of(minus(place_at(cloth.positions, vertex), place)) / kBeside;
+    if (share > 0.0f) {
+      shares.emplace_back(vertex, share);
+      all += share;
+    }
+  }
+  for (auto& [vertex, share] : shares) {
+    share /= all;
+  }
+  return shares;
+}
+
+// A place of the cloth something hangs on.
+struct Hold {
+  float height = 0.0f;
+  // Away from the body.
+  Vector3 out{};
+  std::vector<Share> cloth;
+};
+
+Hold hold_at(const cut::SkinSurface& cloth, const Vector3& place) {
+  const std::size_t nearest = nearest_to(place, cloth.positions);
+  const Vector3 normal = place_at(cloth.normals, nearest);
+  // A lining faces the body.
+  const float faces = normal[0] * place[0] + normal[1] * place[1] < 0.0f ? -1.0f : 1.0f;
+  return {place[2], moved({}, normal, faces), around(cloth, nearest)};
+}
+
+// As the cloth there goes, and further out towards the farthest of it: less so where it draws in,
+// or the thing would stand off.
+Vector3 move_of(const Hold& hold, const std::vector<Vector3>& moves) {
+  constexpr float kGrowing = 0.6f;
+  constexpr float kDrawnIn = 0.2f;
+  Vector3 mean{};
+  float farthest = -INFINITY;
+  for (const auto& [vertex, share] : hold.cloth) {
+    mean = moved(mean, moves[vertex], share);
+    farthest = std::max(farthest, dot(moves[vertex], hold.out));
+  }
+  const float out = dot(mean, hold.out);
+  return moved(mean, hold.out, (farthest - out) * (out > 0.0f ? kGrowing : kDrawnIn));
+}
+
+// Between the two holds a height lies between; past the ends as at the ends.
+Vector3 move_at(float height, const std::vector<Hold>& holds, const std::vector<Vector3>& moves) {
+  std::size_t below = 0;
+  while (below < holds.size() && holds[below].height > height) {
+    ++below;
+  }
+  if (below == 0 || below == holds.size()) {
+    return moves[below == 0 ? 0 : below - 1];
+  }
+  const Hold& upper = holds[below - 1];
+  const float share = (upper.height - height) / (upper.height - holds[below].height);
+  return moved(moved({}, moves[below - 1], 1.0f - share), moves[below], share);
+}
+
+}  // namespace
+
+void go_with_cloth(const cut::SkinSurface& cloth, const std::vector<PartMoves>& before,
+                   const std::vector<PartMoves>& after, const std::vector<Vector3>& holds,
+                   const std::vector<float>& positions, std::vector<PartMoves>& parts) {
+  const std::size_t cloth_count = cloth.positions.size() / 3;
+  const std::size_t count = positions.size() / 3;
+  if (cloth_count == 0 || cloth.normals.size() != cloth.positions.size()) {
+    return;
+  }
+  std::vector<Hold> held;
+  for (const Vector3& place : holds) {
+    // Downwards, each below the one before.
+    if (held.empty() || place[2] < held.back().height - kSmallest) {
+      held.push_back(hold_at(cloth, place));
+    }
+  }
+  std::vector<std::vector<Share>> beside;
+  for (std::size_t vertex = 0; vertex < count && held.empty(); ++vertex) {
+    beside.push_back(around(cloth, nearest_to(place_at(positions, vertex), cloth.positions)));
+  }
+  for (std::size_t part = 0; part < before.size() && part < after.size(); ++part) {
+    const auto same = std::find_if(parts.begin(), parts.end(), [&](const auto& other) {
+      return other.shape == before[part].shape;
+    });
+    if (same == parts.end() || same->moves.size() != count ||
+        before[part].moves.size() != cloth_count || after[part].moves.size() != cloth_count) {
+      continue;
+    }
+    std::vector<Vector3> held_moves;
+    for (const Hold& hold : held) {
+      held_moves.push_back(move_of(hold, after[part].moves));
+    }
+    for (std::size_t vertex = 0; vertex < count; ++vertex) {
+      Vector3& move = same->moves[vertex];
+      if (!held.empty()) {
+        move = move_at(positions[vertex * 3 + 2], held, held_moves);
+        continue;
+      }
+      for (const auto& [other, share] : beside[vertex]) {
+        move = moved(move, minus(after[part].moves[other], before[part].moves[other]), share);
+      }
     }
   }
 }

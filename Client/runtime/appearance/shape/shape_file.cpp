@@ -31,6 +31,7 @@ constexpr std::size_t kLongestPath = 200;
 constexpr std::size_t kMostThingPieces = 256;
 constexpr float kSmallestThing = 0.1f;
 constexpr float kLargestThing = 10.0f;
+constexpr float kMostThingForce = 1000.0f;
 // Metres.
 constexpr float kShortestLimb = 0.001f;
 constexpr float kShortestWay = 0.001f;
@@ -216,6 +217,25 @@ bool read_shown(const json::Value& value, things::Shown& shown) {
   return shown != things::Shown::Always || name == "always";
 }
 
+bool read_thing_swings(const json::Value& value, std::optional<things::Swings>& swings) {
+  things::Swings& read = swings.emplace();
+  const auto within = [&](const char* name, float least, float most, float& number) {
+    const json::Value& given = value.member(name);
+    if (value.has(name)) {
+      // Also false for what is no number.
+      if (!given.is_number() || !(given.number() >= least && given.number() <= most)) {
+        return false;
+      }
+      number = float(given.number());
+    }
+    return true;
+  };
+  return value.is_object() && read_numbers(value.member("from"), read.from) &&
+         within("length", 0.02f, 1.0f, read.length) && within("angle", 1.0f, 60.0f, read.angle) &&
+         within("stiffness", 0.0f, kMostThingForce, read.stiffness) &&
+         within("damping", 0.0f, kMostSwingDamping, read.damping);
+}
+
 bool read_thing(const json::Value& value, things::Thing& thing) {
   const json::Value& vertices = value.member("vertices");
   thing.on = value.member("on").string();
@@ -226,6 +246,7 @@ bool read_thing(const json::Value& value, things::Thing& thing) {
       (value.has("at") && !read_numbers(value.member("at"), thing.at.emplace())) ||
       (value.has("held") && !read_numbers(value.member("held"), thing.held.emplace())) ||
       (value.has("bends") && !value.member("bends").is_boolean()) ||
+      (value.has("swings") && !read_thing_swings(value.member("swings"), thing.swings)) ||
       (value.has("shown") && !read_shown(value.member("shown"), thing.shown)) ||
       (value.has("scale") && (!read_number(value.member("scale"), thing.scale) ||
                               thing.scale < kSmallestThing || thing.scale > kLargestThing))) {

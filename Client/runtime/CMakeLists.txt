@@ -85,6 +85,7 @@ if(KCD2S_BUILD_TESTS)
     LIBS kcds::launcher kcd2s::integration)
   kcd2s_add_test(NAME runtime.things TARGET test_runtime_things
     SOURCES appearance/things/tests/thing_test.cpp appearance/things/thing.cpp
+            appearance/things/tests/hanging_test.cpp appearance/things/hanging.cpp
             appearance/cut/skin_rewrite.cpp appearance/cut/cut_mesh.cpp
             appearance/cut/cut_opening.cpp appearance/refit/skin_file.cpp)
   kcd2s_add_test(NAME runtime.distance_lod TARGET test_runtime_distance_lod
@@ -1018,6 +1019,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            appearance/shape/over_body.cpp
                                            appearance/shape/shaped_skin.cpp
                                            appearance/shape/worn_shape.cpp
+                                           appearance/things/hanging.cpp
                                            appearance/things/thing.cpp
                                            appearance/things/worn_things.cpp
                                            appearance/refit/skin_file.cpp

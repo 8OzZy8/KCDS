@@ -84,6 +84,52 @@ KCD2S_TEST(over_body, a_body_that_grows_round_stays_under_coarse_cloth) {
   KCD2S_CHECK(parts[0].moves.front()[1] < 0.001f && parts[0].moves.back()[1] < 0.001f);
 }
 
+KCD2S_TEST(over_body, what_lies_on_cloth_goes_out_with_it) {
+  const cut::SkinSurface body = square(40, 0.0f);
+  const cut::SkinSurface cloth = square(5, 0.002f);
+  const std::vector<PartMoves> before = {bump(cloth)};
+  std::vector<PartMoves> after = before;
+  shape::keep_over_body(body, {bump(body)}, cloth, after);
+  // In the middle, where the cloth is moved out, and at a corner, where it is not.
+  const std::vector<float> places{kWide / 2, 0.02f, kWide / 2, 0.0f, 0.02f, 0.0f};
+  const std::vector<std::array<float, 3>> own(2, {0.0f, -0.01f, 0.0f});
+  std::vector<PartMoves> parts = {{"bump", own, {1.0f, 1.0f}}, {"other", own, {1.0f, 1.0f}}};
+  shape::go_with_cloth(cloth, before, after, {}, places, parts);
+  float farthest = 0.0f;
+  for (std::size_t vertex = 0; vertex < before[0].moves.size(); ++vertex) {
+    farthest = std::max(farthest, after[0].moves[vertex][1] - before[0].moves[vertex][1]);
+  }
+  const float further = parts[0].moves[0][1] - own[0][1];
+  KCD2S_CHECK(farthest > 0.004f);
+  KCD2S_CHECK(further > 0.5f * farthest && further < farthest + 1e-5f);
+  KCD2S_CHECK(std::fabs(parts[0].moves[1][1] - own[1][1]) < 0.001f);
+  KCD2S_CHECK(parts[1].moves == own);
+}
+
+KCD2S_TEST(over_body, what_hangs_on_cloth_goes_with_it_in_one_piece) {
+  const cut::SkinSurface body = square(40, 0.0f);
+  const cut::SkinSurface cloth = square(20, 0.002f);
+  // From above the bump down to its middle, and two vertices at each height, side by side.
+  const std::vector<Vector3> holds{{kWide / 2, 0.002f, kWide}, {kWide / 2, 0.002f, kWide / 2}};
+  const std::vector<float> places{0.06f, 0.02f, 0.1f,  0.14f, 0.05f, 0.1f,
+                                  0.06f, 0.02f, 0.15f, 0.14f, 0.05f, 0.15f};
+  for (const float way : {1.0f, -1.0f}) {
+    PartMoves moves = bump(cloth);
+    for (Vector3& move : moves.moves) {
+      move[1] *= way;
+    }
+    std::vector<PartMoves> parts = {
+        {"bump", std::vector<Vector3>(4, Vector3{}), std::vector<float>(4, 1.0f)}};
+    shape::go_with_cloth(cloth, {moves}, {moves}, holds, places, parts);
+    const std::vector<Vector3>& went = parts[0].moves;
+    KCD2S_CHECK(went[0] == went[1] && went[2] == went[3]);
+    KCD2S_CHECK(way * went[0][1] > 0.03f && std::fabs(went[0][1]) < 0.0601f);
+    // Out nearly as far as the cloth, and in no farther than most of it.
+    KCD2S_CHECK(way < 0.0f || went[0][1] > 0.05f);
+    KCD2S_CHECK(std::fabs(went[2][1]) < std::fabs(went[0][1]));
+  }
+}
+
 KCD2S_TEST(over_body, cloth_the_body_does_not_reach_keeps_its_moves) {
   const cut::SkinSurface body = square(40, 0.0f);
   const cut::SkinSurface cloth = square(5, 0.035f);

@@ -163,6 +163,8 @@ std::unordered_map<std::uint32_t, Body> bodies;
 std::unordered_map<std::string, Shaped> shaped;
 // The same by the path our skin is mounted at.
 std::unordered_map<std::string, Shaped*> mounted;
+// What the things (things/worn_things.hpp) are worn on, by the paths of their skins.
+std::unordered_map<std::string, ClothUnder> cloths_under;
 // The clothes worn with cut ones, by path and layers.
 std::unordered_map<std::string, Kept<cut::Cloth>> clothes;
 // The skins of the bodies themselves, by path; empty for one that could not be read.
@@ -276,8 +278,10 @@ Shaped* shaped_for(const std::string& path, const std::vector<Layer>& layers,
     game_client::log("SHAPE %s could not be read", path.c_str());
     return &one;
   }
-  one.work = writing.start([skin = std::move(skin), layers, path, over, under] {
-    return std::make_shared<ShapedSkin>(shaped_skin(skin, layers, path, over, under));
+  const auto lies_on = cloths_under.find(path);
+  const ClothUnder cloth = lies_on == cloths_under.end() ? ClothUnder() : lies_on->second;
+  one.work = writing.start([skin = std::move(skin), layers, path, over, under, cloth] {
+    return std::make_shared<ShapedSkin>(shaped_skin(skin, layers, path, over, under, cloth));
   });
   if (!one.work.valid()) {
     // Tried again in a later frame.
@@ -883,6 +887,14 @@ std::vector<std::shared_ptr<const things::Thing>> shown_things(std::uint32_t pla
     }
   }
   return shown;
+}
+
+void lay_on(const std::string& path, ClothUnder cloth) {
+  if (cloth.bytes) {
+    cloths_under[path] = std::move(cloth);
+  } else {
+    cloths_under.erase(path);
+  }
 }
 
 std::string original_of(const std::string& path) {

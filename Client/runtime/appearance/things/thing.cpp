@@ -120,35 +120,41 @@ std::size_t nearest_to(const Vector3& place, const std::vector<float>& positions
   return nearest;
 }
 
-// The joints of the cloth each vertex of the thing goes with.
-std::vector<refit::Influence> held_by(const Thing& thing, const std::vector<float>& positions,
-                                      const refit::SkinFile& cloth) {
+// The vertex of the cloth each vertex of the thing goes with.
+std::vector<std::size_t> holders_of(const Thing& thing, const std::vector<float>& positions,
+                                    const refit::SkinFile& cloth) {
   const std::size_t count = positions.size() / 3;
   const Box box = box_of(positions);
-  if (!thing.bends && (thing.held || box.longest() <= kLongestStiff)) {
+  if (thing.swings || (!thing.bends && (thing.held || box.longest() <= kLongestStiff))) {
     const Vector3 middle = box.middle();
-    const Vector3 upper{middle[0], middle[1], box.high[2]};
-    const std::size_t holder = nearest_to(thing.held.value_or(upper), cloth.positions);
-    return std::vector<refit::Influence>(count, cloth.influences[holder]);
+    const Vector3 upper =
+        thing.swings ? thing.swings->from : Vector3{middle[0], middle[1], box.high[2]};
+    return std::vector<std::size_t>(count, nearest_to(thing.held.value_or(upper), cloth.positions));
   }
-  std::vector<refit::Influence> held;
-  held.reserve(count);
+  std::vector<std::size_t> holders;
+  holders.reserve(count);
   for (std::size_t vertex = 0; vertex < count; ++vertex) {
-    held.push_back(cloth.influences[nearest_to(place_at(positions, vertex), cloth.positions)]);
+    holders.push_back(nearest_to(place_at(positions, vertex), cloth.positions));
   }
-  return held;
+  return holders;
 }
 
 }  // namespace
 
 std::vector<std::uint8_t> thing_skin(const Thing& thing, const std::vector<std::uint8_t>& from,
-                                     const std::vector<std::uint8_t>& on) {
+                                     const std::vector<std::uint8_t>& on,
+                                     const std::vector<std::uint8_t>& made) {
   cut::SkinSurface surface;
   refit::SkinFile cloth;
   if (!cut::read_surface(from, surface) || !refit::read_skin(on, cloth) ||
       cloth.influences.empty()) {
     return {};
   }
+  refit::SkinFile unfitted;
+  if (!refit::read_skin(made, unfitted)) {
+    unfitted = {};
+  }
+  const refit::SkinFile& placed_on = as_made(cloth, unfitted);
   cut::CutMesh mesh = pieces_of(thing, surface);
   if (mesh.indices.empty()) {
     return {};
@@ -162,8 +168,28 @@ std::vector<std::uint8_t> thing_skin(const Thing& thing, const std::vector<std::
       mesh.positions[vertex * 3 + axis] = to[axis] + thing.scale * dot(rotation[axis], way);
     }
   }
-  const std::vector<refit::Influence> held = held_by(thing, mesh.positions, cloth);
-  return cut::skin_held_by(cut::rewrite_skin(from, mesh, {}), rotation, on, held);
+  const std::vector<std::size_t> holders = holders_of(thing, mesh.positions, placed_on);
+  std::array<cut::Shape, kSwingShapes> shapes;
+  std::vector<cut::NamedShape> named;
+  if (thing.swings) {
+    shapes = swing_shapes(*thing.swings, placed_on, mesh.positions);
+    for (std::size_t number = 0; number < kSwingShapes; ++number) {
+      if (!shapes[number].vertices.empty()) {
+        named.push_back({kSwingNames[number], &shapes[number]});
+      }
+    }
+  }
+  std::vector<refit::Influence> held;
+  held.reserve(holders.size());
+  for (std::size_t vertex = 0; vertex < holders.size(); ++vertex) {
+    const std::size_t holder = holders[vertex] * 3;
+    held.push_back(cloth.influences[holders[vertex]]);
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      mesh.positions[vertex * 3 + axis] +=
+          cloth.positions[holder + axis] - placed_on.positions[holder + axis];
+    }
+  }
+  return cut::skin_held_by(cut::rewrite_skin(from, mesh, named), rotation, on, held);
 }
 
 }  // namespace kcds::runtime::appearance::things

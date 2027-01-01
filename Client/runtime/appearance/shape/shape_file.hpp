@@ -55,13 +55,17 @@
 //     middle and no joints.
 //     things are small parts of other garments worn on this one (things/thing.hpp), seen while the
 //     part has any amount, so a script shows and hides them with it. A thing is { from, vertices,
-//     material, on, at?, turn?, scale?, held?, bends?, shown? }: the game paths of the skin it is
-//     taken from and of its material, a vertex of each of its connected pieces, the file name of
-//     the skin it is worn on, where its middle goes, the degrees it is turned around x, y and z,
-//     its size, the place whose cloth carries it in one piece (its upper end without one; the same
-//     for things that belong together), true to bend with the cloth instead, and "pouch" or "bag"
-//     to be seen only while the game shows that of the wearer. Like swings they need no middle and
-//     no joints.
+//     material, on, at?, turn?, scale?, held?, bends?, swings?, shown? }: the game paths of the
+//     skin it is taken from and of its material, a vertex of each of its connected pieces, the file
+//     name of the skin it is worn on, where its middle goes, the degrees it is turned around x, y
+//     and z, its size, the place whose cloth carries it in one piece (its upper end without one;
+//     the same for things that belong together), true to bend with the cloth instead, how it
+//     swings (then in one piece from the cloth it hangs from), and "pouch" or "bag" to be seen only
+//     while the game shows that of the wearer. Like swings they need no middle and no joints. A
+//     thing's swings are { from, length?, angle?, stiffness?, damping? } (things/hanging.hpp): the
+//     place it hangs from, how many metres below it its weight is (0.1), the degrees it goes at
+//     most (30; 60 at most), how firmly the cloth pulls it back (20) and how soon it comes to rest
+//     (4). Things that belong together have the same.
 //   What a part or a file has beside these is left alone, so files can hold more later.
 //   Beyond its ends a list or a grid goes on as at its end.
 //

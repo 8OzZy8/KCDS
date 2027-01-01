@@ -236,6 +236,59 @@ KCD2S_TEST(thing, it_is_turned_and_scaled_about_its_middle) {
   KCD2S_CHECK(close(skin.normals[0], 1.0f) && close(skin.normals[1], 0.0f));
 }
 
+KCD2S_TEST(thing, one_that_swings_has_the_shapes_for_it) {
+  things::Thing thing = pouch();
+  std::vector<cut::ReadShape> shapes;
+  KCD2S_CHECK(cut::read_shapes(things::thing_skin(thing, coat().file(), dress().file()), shapes));
+  KCD2S_CHECK(shapes.empty());
+  thing.swings.emplace().from = {0.15f, 0.12f, 0.5f};
+  const Bytes skin = things::thing_skin(thing, coat().file(), dress().file());
+  refit::SkinFile held;
+  if (!cut::read_shapes(skin, shapes) || !refit::read_skin(skin, held)) {
+    KCD2S_CHECK(false);
+    return;
+  }
+  KCD2S_CHECK_EQ(shapes.size(), things::kSwingShapes);
+  for (std::size_t number = 0; number < shapes.size(); ++number) {
+    KCD2S_CHECK_EQ(shapes[number].name, std::string(things::kSwingNames[number]));
+    // The lower corners of both squares.
+    KCD2S_CHECK_EQ(shapes[number].shape.vertices.size(), std::size_t(4));
+  }
+  KCD2S_CHECK_EQ(held.joints[held.influences[0].joints[0]].name, std::string("RightUpLeg"));
+}
+
+KCD2S_TEST(thing, it_moves_with_the_cloth_of_a_fitted_garment) {
+  things::Thing thing = pouch();
+  thing.at = Vector3{0.8f, 0.25f, 0.8f};
+  // The right half of the dress lies further back and lower on another body.
+  Garment fitted = dress();
+  for (std::size_t vertex = 4; vertex < 8; ++vertex) {
+    fitted.positions[vertex * 3 + 1] -= 0.06f;
+    fitted.positions[vertex * 3 + 2] -= 0.1f;
+  }
+  refit::SkinFile on_made;
+  refit::SkinFile on_fitted;
+  refit::SkinFile on_other;
+  // A file of another garment does not count.
+  if (!refit::read_skin(things::thing_skin(thing, coat().file(), dress().file()), on_made) ||
+      !refit::read_skin(things::thing_skin(thing, coat().file(), fitted.file(), dress().file()),
+                        on_fitted) ||
+      !refit::read_skin(things::thing_skin(thing, coat().file(), dress().file(), coat().file()),
+                        on_other)) {
+    KCD2S_CHECK(false);
+    return;
+  }
+  for (std::size_t vertex = 0; vertex < on_made.positions.size() / 3; ++vertex) {
+    const float* before = &on_made.positions[vertex * 3];
+    const float* after = &on_fitted.positions[vertex * 3];
+    KCD2S_CHECK(close(after[0], before[0]) && close(after[1], before[1] - 0.06f));
+    KCD2S_CHECK(close(after[2], before[2] - 0.1f));
+  }
+  KCD2S_CHECK_EQ(on_fitted.joints[on_fitted.influences[0].joints[0]].name,
+                 std::string("RightUpLeg"));
+  KCD2S_CHECK(on_other.positions == on_made.positions);
+}
+
 KCD2S_TEST(thing, what_is_not_there_gives_nothing) {
   things::Thing thing = pouch();
   thing.vertices = {4000};

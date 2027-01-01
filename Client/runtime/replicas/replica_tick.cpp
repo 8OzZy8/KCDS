@@ -355,6 +355,9 @@ void keep_head_pieces(const MirrorEntities& entities, core::EntityId own, void* 
   kcds::runtime::appearance::head_pieces::keep_only(shown);
 }
 
+// The things on a player further from the camera hang still, metres squared.
+constexpr float kThingsSwingWithinSq = 30.0f * 30.0f;
+
 // The cuts in the clothes the players wear (Player.cutModel, appearance/cut/worn_cut.hpp) and
 // the shapes of the models on them (Player.setModelShape, appearance/shape/worn_shape.hpp): every
 // frame, on the local body and its figure in the inventory, and on every replica.
@@ -412,9 +415,10 @@ void keep_model_cuts_and_shapes(const MirrorEntities& entities, core::EntityId o
     const std::int64_t bags = wearer.id == own
                                   ? kcds::runtime::appearance::worn_bags::capture(local_actor)
                                   : std::get<std::int64_t>((*wearer.fields)[local::WornBags]);
-    kcds::runtime::appearance::things::show(player, wearer.body, things, bags, now);
+    kcds::runtime::appearance::things::show(player, wearer.body, things, bags,
+                                            wearer.distance < kThingsSwingWithinSq, now);
     if (wearer.id == own) {
-      kcds::runtime::appearance::things::show(player, figure, things, bags, now);
+      kcds::runtime::appearance::things::show(player, figure, things, bags, true, now);
     }
   }
   kcds::runtime::appearance::things::keep_shown(now);

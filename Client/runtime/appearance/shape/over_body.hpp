@@ -33,4 +33,12 @@ struct PartMoves {
 void keep_over_body(const cut::SkinSurface& body, const std::vector<PartMoves>& body_parts,
                     const cut::SkinSurface& cloth, std::vector<PartMoves>& cloth_parts);
 
+// Moves the vertices of something worn on `cloth` as much further as keep_over_body() moved the
+// cloth beside them: from the moves `before` to those `after`. With `holds`, places of the cloth
+// from the one it hangs from downwards, it goes as the cloth there does instead, all of it at one
+// height alike: things that hang together stay together.
+void go_with_cloth(const cut::SkinSurface& cloth, const std::vector<PartMoves>& before,
+                   const std::vector<PartMoves>& after, const std::vector<Vector3>& holds,
+                   const std::vector<float>& positions, std::vector<PartMoves>& parts);
+
 }  // namespace kcds::runtime::appearance::shape

@@ -131,6 +131,30 @@ KCD2S_TEST(shape_file, what_is_worn_goes_further_than_the_body) {
   KCD2S_CHECK(near(moves_of(file, both, Wear::Trousers)[0][1], {0.105f, 0.0f, 0.0f}));
 }
 
+KCD2S_TEST(shape_file, what_lies_on_cloth_stays_on_it_as_the_body_gets_slimmer) {
+  // Cloth, and a pouch from 1 to 6 cm over it.
+  const std::vector<float> over{0.2f, 0.21f, 0.23f, 0.26f};
+  std::vector<std::pair<Vector3, int>> places;
+  for (const float x : over) {
+    places.push_back({{x, 0.0f, 0.9f}, 0});
+  }
+  for (const float growth : {-0.3f, 0.3f}) {
+    ShapeFile file;
+    std::string json = text(R"({"waist":{"growth":{"from":1,"step":1,"values":[)" +
+                            std::to_string(growth) + "]}}}");
+    json.insert(1, R"("spare":{"share":0.1,"most":0.005},)");
+    KCD2S_CHECK(read(json, file));
+    const auto moves = moves_of(file, skin(places), Wear::Hanging);
+    // All the way with the body, but for the spare.
+    KCD2S_CHECK(std::fabs(moves[0][0][0] - growth * 0.2f) <= 0.0051f);
+    for (std::size_t vertex = 1; vertex < over.size(); ++vertex) {
+      const float gap = over[vertex] + moves[0][vertex][0] - over[0] - moves[0][0][0];
+      const float before = over[vertex] - over[0];
+      KCD2S_CHECK(gap > 0.69f * before && gap < 1.34f * before);
+    }
+  }
+}
+
 KCD2S_TEST(shape_file, trousers_are_named) {
   ShapeFile file;
   std::string named = text(R"({"arms":{"limbs":{"arm":[0.1]}}})");
@@ -210,6 +234,16 @@ KCD2S_TEST(shape_file, a_part_can_be_things_worn_on_a_garment) {
   const things::Thing held = file.parts[0].things[0];
   KCD2S_CHECK(held.held && near(*held.held, {0.1f, 0.0f, 1.0f}) && held.bends);
   KCD2S_CHECK(!with(R"("scale":1.5)", R"("held":[0.1,0])"));
+  KCD2S_CHECK(!held.swings);
+  KCD2S_CHECK(with(R"("scale":1.5)", R"("swings":{"from":[0.1,0,1],"angle":45,"stiffness":60})"));
+  const things::Thing hung = file.parts[0].things[0];
+  KCD2S_CHECK(hung.swings && near(hung.swings->from, {0.1f, 0.0f, 1.0f}));
+  KCD2S_CHECK(hung.swings && hung.swings->angle == 45.0f && hung.swings->stiffness == 60.0f &&
+              hung.swings->length == things::Swings{}.length);
+  KCD2S_CHECK(!with(R"("scale":1.5)", R"("swings":{"angle":45})"));
+  KCD2S_CHECK(!with(R"("scale":1.5)", R"("swings":{"from":[0.1,0,1],"angle":61})"));
+  KCD2S_CHECK(!with(R"("scale":1.5)", R"("swings":{"from":[0.1,0,1],"length":0})"));
+  KCD2S_CHECK(!with(R"("scale":1.5)", R"("swings":true)"));
   KCD2S_CHECK(!with(R"("scale":1.5)", R"("bends":1)"));
   KCD2S_CHECK(!with("1.5", "0"));
   KCD2S_CHECK(!with("-270", "361"));

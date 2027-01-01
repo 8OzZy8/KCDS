@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "../vectors.hpp"
+#include "hanging.hpp"
 
 namespace kcds::runtime::appearance::things {
 
@@ -43,12 +44,17 @@ struct Thing {
   std::optional<Vector3> held;
   // Every place of it goes with the cloth beside it, however short it is: a string of beads.
   bool bends = false;
+  // It swings (hanging.hpp), in one piece from the cloth at its hinge or the place `held`.
+  std::optional<Swings> swings;
   Shown shown = Shown::Always;
 };
 
-// The skin of `thing`, from the file it is a part of and the file of the skin it is worn on. Empty
-// when either is no skin this can read or the thing is not in it.
+// The skin of `thing`, with the shapes it swings with, from the file it is a part of and the file
+// of the skin it is worn on. Where that is the garment fitted to another body, `made` is the file
+// of the garment as it was made, which the places of the thing are on: the thing moves as the cloth
+// there did. Empty when either is no skin this can read or the thing is not in it.
 std::vector<std::uint8_t> thing_skin(const Thing& thing, const std::vector<std::uint8_t>& from,
-                                     const std::vector<std::uint8_t>& on);
+                                     const std::vector<std::uint8_t>& on,
+                                     const std::vector<std::uint8_t>& made = {});
 
 }  // namespace kcds::runtime::appearance::things

@@ -64,6 +64,9 @@ void drop_unasked(void* manager);
 // refused it.
 bool swap(Worn& worn, void* skin, const std::string& path);
 
+// Has an attachment of ours blend the shapes of `skin`, which is bound to it next.
+void blend_shapes_of(void* manager, void* attachment, void* skin);
+
 // What the names of the attachments of worn things (things/worn_things.hpp) begin with.
 inline constexpr const char* kThingPrefix = "kcds_thing_";
 
@@ -80,6 +83,7 @@ bool simulated(const Worn& worn);
 
 // The weight of a shape of the skin worn, by its name.
 void set_weight(const Worn& worn, const std::string& shape, float weight);
+void set_weight(void* attachment, const std::string& shape, float weight);
 
 // Every some seconds: forgets the bodies drop_unasked() was not called for since the last time.
 // Another body can come to lie where one that is gone was.

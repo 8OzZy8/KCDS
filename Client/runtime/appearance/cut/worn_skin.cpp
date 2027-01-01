@@ -273,6 +273,11 @@ bool swap(Worn& worn, void* skin, const std::string& path) {
   return bound;
 }
 
+void blend_shapes_of(void* manager, void* attachment, void* skin) {
+  binding::finish_pose(manager);
+  ready_shapes(attachment, skin, swapped[manager].added_flags);
+}
+
 unsigned swaps(void* manager) {
   const auto body = swapped.find(manager);
   return body == swapped.end() ? 0 : body->second.count;
@@ -304,8 +309,12 @@ bool simulated(const Worn& worn) {
 }
 
 void set_weight(const Worn& worn, const std::string& shape, float weight) {
-  void* skin = skin_in(worn.attachment);
-  void* states = shapes_in(worn.attachment);
+  set_weight(worn.attachment, shape, weight);
+}
+
+void set_weight(void* attachment, const std::string& shape, float weight) {
+  void* skin = skin_in(attachment);
+  void* states = shapes_in(attachment);
   if (!skin || !states) {
     return;
   }
