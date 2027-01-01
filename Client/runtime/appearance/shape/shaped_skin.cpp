@@ -89,18 +89,24 @@ void keep_over(const std::vector<BodySkin>& bodies, const std::vector<Layer>& la
 }
 
 // Something worn on a garment goes with it, also where that is moved out over the body.
-void go_with(const ClothUnder& cloth, const std::vector<BodySkin>& bodies,
+// False when the carrier cannot be decoded or lacks normals, so keep_over() can still run.
+bool go_with(const ClothUnder& cloth, const std::vector<BodySkin>& bodies,
              const std::vector<Layer>& layers, const cut::SkinSurface& thing,
              std::vector<PartMoves>& parts) {
+  if (!cloth.bytes || cloth.bytes->empty()) {
+    return false;
+  }
   refit::SkinFile skin;
   cut::SkinSurface surface;
-  if (!refit::read_skin(*cloth.bytes, skin) || !cut::read_surface(*cloth.bytes, surface)) {
-    return;
+  if (!refit::read_skin(*cloth.bytes, skin) || !cut::read_surface(*cloth.bytes, surface) ||
+      surface.positions.size() < 3 || surface.normals.size() != surface.positions.size()) {
+    return false;
   }
   const std::vector<PartMoves> before = parts_of(skin, surface, layers, cloth.path);
   std::vector<PartMoves> after = before;
   keep_over(bodies, layers, surface, after);
   go_with_cloth(surface, before, after, cloth.holds, thing.positions, parts);
+  return true;
 }
 
 }  // namespace
@@ -132,9 +138,8 @@ ShapedSkin shaped_skin(const std::vector<std::uint8_t>& original, const std::vec
   shaped.bared = !bared.empty();
   std::vector<cut::Shape> shapes;
   std::vector<PartMoves> parts = parts_of(skin, surface, layers, path);
-  if (cloth.bytes) {
-    go_with(cloth, bodies, layers, surface, parts);
-  } else if (is_clothing(path)) {
+  const bool followed = cloth.bytes && go_with(cloth, bodies, layers, surface, parts);
+  if (!followed && is_clothing(path)) {
     keep_over(bodies, layers, surface, parts);
   }
   for (PartMoves& part : parts) {

@@ -26,22 +26,53 @@ constexpr double kStep = 1.0 / 120.0;
 constexpr double kPause = 0.25;
 constexpr float kJump = 1.0f;
 
+bool is_finite_vec(const Vector3& value) {
+  return std::isfinite(value[0]) && std::isfinite(value[1]) && std::isfinite(value[2]);
+}
+
+bool is_finite_quat(const std::array<float, 4>& value) {
+  return std::isfinite(value[0]) && std::isfinite(value[1]) && std::isfinite(value[2]) &&
+         std::isfinite(value[3]);
+}
+
+bool is_finite_matrix(const refit::Matrix34& matrix) {
+  return std::all_of(matrix.begin(), matrix.end(),
+                     [](float value) { return std::isfinite(value); });
+}
+
+bool valid_swings(const Swings& swings) {
+  return is_finite_vec(swings.from) && std::isfinite(swings.length) && swings.length > 1e-4f &&
+         std::isfinite(swings.angle) && swings.angle > 0.0f && std::isfinite(swings.stiffness) &&
+         swings.stiffness >= 0.0f && std::isfinite(swings.damping) && swings.damping >= 0.0f;
+}
+
+float clamp01(float value) {
+  return std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.0f;
+}
+
 Vector3 scaled(const Vector3& way, float by) {
   return {way[0] * by, way[1] * by, way[2] * by};
 }
 
 Vector3 unit(const Vector3& way, const Vector3& otherwise) {
+  if (!is_finite_vec(way)) {
+    return otherwise;
+  }
   const float length = length_of(way);
-  return length > 1e-5f ? scaled(way, 1.0f / length) : otherwise;
+  return std::isfinite(length) && length > 1e-5f ? scaled(way, 1.0f / length) : otherwise;
 }
 
 std::size_t nearest_to(const Vector3& place, const std::vector<float>& positions) {
   std::size_t nearest = 0;
   float least = INFINITY;
   for (std::size_t vertex = 0; vertex < positions.size() / 3; ++vertex) {
-    const Vector3 way = minus(place_at(positions, vertex), place);
+    const Vector3 candidate = place_at(positions, vertex);
+    if (!is_finite_vec(candidate)) {
+      continue;
+    }
+    const Vector3 way = minus(candidate, place);
     const float distance = dot(way, way);
-    if (distance < least) {
+    if (std::isfinite(distance) && distance < least) {
       least = distance;
       nearest = vertex;
     }
@@ -96,30 +127,61 @@ struct Hung {
 // The way it hangs, no nearer to the body than `least` and no further than it goes, and what shows
 // of it.
 Vector3 kept(const Hung& hung, const Vector3& way, float least, float most, SwingWeights& weights) {
+  if (!(most > 0.0f) || !std::isfinite(most) || !std::isfinite(least) || !is_finite_vec(way) ||
+      !is_finite_vec(hung.out) || !is_finite_vec(hung.side) || !is_finite_vec(hung.down)) {
+    weights = {};
+    return is_finite_vec(hung.down) ? hung.down : kDown;
+  }
   const float down = dot(way, hung.down);
-  const float out = std::clamp(angle_of(way, hung.out, hung.down), least, most);
-  const float side = std::clamp(std::atan2(dot(way, hung.side), down), -most, most);
-  weights = {out / most, std::max(side, 0.0f) / most, std::max(-side, 0.0f) / most};
-  return unit(moved(moved(hung.down, hung.out, std::tan(out)), hung.side, std::tan(side)),
-              hung.down);
+  const float out_raw = angle_of(way, hung.out, hung.down);
+  const float side_raw = std::atan2(dot(way, hung.side), down);
+  if (!std::isfinite(out_raw) || !std::isfinite(side_raw)) {
+    weights = {};
+    return hung.down;
+  }
+  const float out = std::clamp(out_raw, least, most);
+  const float side = std::clamp(side_raw, -most, most);
+  weights = {clamp01(out / most), clamp01(std::max(side, 0.0f) / most),
+             clamp01(std::max(-side, 0.0f) / most)};
+  const float tan_out = std::tan(out);
+  const float tan_side = std::tan(side);
+  if (!std::isfinite(tan_out) || !std::isfinite(tan_side)) {
+    return hung.down;
+  }
+  return unit(moved(moved(hung.down, hung.out, tan_out), hung.side, tan_side), hung.down);
 }
 
 // How far the cloth under it, which a leg lifts, has come out since the body was at rest.
 float pushed_out(const Hinge& hinge, const Hung& hung, const PoseOf& pose_of) {
   float most = 0.0f;
   for (const Hinge::Under& under : hinge.under) {
+    if (!std::isfinite(under.at_rest)) {
+      continue;
+    }
     Vector3 way{};
     float weight = 0.0f;
     for (const Hinge::Held& held : under.held) {
+      if (!is_finite_vec(held.place) || !std::isfinite(held.weight) || held.weight <= 0.0f) {
+        continue;
+      }
       if (const std::optional<JointPose> joint = pose_of(held.joint)) {
+        if (!is_finite_vec(joint->place) || !is_finite_quat(joint->turn)) {
+          continue;
+        }
         const Vector3 there = moved(turned(joint->turn, held.place), joint->place, 1.0f);
+        if (!is_finite_vec(there)) {
+          continue;
+        }
         // From the hinge: far out in the world small ways get lost in a sum of places.
         way = moved(way, minus(there, hung.from), held.weight);
         weight += held.weight;
       }
     }
-    if (weight > 0.0f) {
-      most = std::max(most, angle_of(way, hung.out, hung.down) - under.at_rest);
+    if (weight > 0.0f && is_finite_vec(way)) {
+      const float angle = angle_of(way, hung.out, hung.down);
+      if (std::isfinite(angle)) {
+        most = std::max(most, angle - under.at_rest);
+      }
     }
   }
   return most;
@@ -128,15 +190,21 @@ float pushed_out(const Hinge& hinge, const Hung& hung, const PoseOf& pose_of) {
 }  // namespace
 
 const refit::SkinFile& as_made(const refit::SkinFile& cloth, const refit::SkinFile& made) {
-  return !made.positions.empty() && made.positions.size() == cloth.positions.size() ? made : cloth;
+  return made.positions.size() >= 3 && made.positions.size() == cloth.positions.size() ? made
+                                                                                       : cloth;
 }
 
 Hinge hinge_on(const Swings& swings, const Vector3& held, const refit::SkinFile& cloth,
                const refit::SkinFile& made) {
-  if (cloth.influences.empty() || cloth.influences.size() * 3 != cloth.positions.size()) {
+  if (cloth.positions.size() < 3 || cloth.influences.empty() ||
+      cloth.influences.size() * 3 != cloth.positions.size() || !is_finite_vec(swings.from) ||
+      !is_finite_vec(held) || !std::isfinite(swings.length) || swings.length <= 1e-4f) {
     return {};
   }
   const std::vector<float>& places = as_made(cloth, made).positions;
+  if (places.size() < 3) {
+    return {};
+  }
   const std::size_t holder = nearest_to(held, places);
   const refit::Influence& influence = cloth.influences[holder];
   const auto heaviest = std::max_element(influence.weights.begin(), influence.weights.end());
@@ -145,26 +213,45 @@ Hinge hinge_on(const Swings& swings, const Vector3& held, const refit::SkinFile&
     return {};
   }
   const refit::Matrix34& bind = cloth.joints[joint].bind;
+  if (!is_finite_matrix(bind)) {
+    return {};
+  }
   const auto own = [&](const Vector3& way) { return along_joint(bind, way); };
   const Vector3 out = outward(cloth, nearest_to(swings.from, places));
-  const Vector3 shift = minus(place_at(cloth.positions, holder), place_at(places, holder));
+  const Vector3 cloth_holder = place_at(cloth.positions, holder);
+  const Vector3 made_holder = place_at(places, holder);
+  if (!is_finite_vec(out) || !is_finite_vec(cloth_holder) || !is_finite_vec(made_holder)) {
+    return {};
+  }
+  const Vector3 shift = minus(cloth_holder, made_holder);
   const Vector3 from = moved(swings.from, shift, 1.0f);
   Hinge hinge{cloth.joints[joint].name, in_joint(bind, from), own(out),
               own(cross(out, kDown)),   own(kDown),           {}};
+  if (!is_finite_vec(hinge.place) || !is_finite_vec(hinge.out) || !is_finite_vec(hinge.side) ||
+      !is_finite_vec(hinge.down)) {
+    return {};
+  }
   for (const float share : kUnder) {
     const std::size_t under = nearest_to(moved(swings.from, kDown, share * swings.length), places);
     const Vector3 place = place_at(cloth.positions, under);
-    const Vector3 way = minus(place, from);
-    if (-way[2] < kShallowest) {
+    if (!is_finite_vec(place)) {
       continue;
     }
-    Hinge::Under cloth_there{{}, angle_of(way, out, kDown)};
+    const Vector3 way = minus(place, from);
+    const float at_rest = angle_of(way, out, kDown);
+    if (-way[2] < kShallowest || !std::isfinite(at_rest)) {
+      continue;
+    }
+    Hinge::Under cloth_there{{}, at_rest};
     for (std::size_t part = 0; part < 4; ++part) {
       const float weight = cloth.influences[under].weights[part];
       const std::size_t carrier = cloth.influences[under].joints[part];
-      if (weight > 0.0f && carrier < cloth.joints.size()) {
-        cloth_there.held.push_back(
-            {cloth.joints[carrier].name, in_joint(cloth.joints[carrier].bind, place), weight});
+      if (std::isfinite(weight) && weight > 0.0f && carrier < cloth.joints.size() &&
+          is_finite_matrix(cloth.joints[carrier].bind)) {
+        const Vector3 local = in_joint(cloth.joints[carrier].bind, place);
+        if (is_finite_vec(local)) {
+          cloth_there.held.push_back({cloth.joints[carrier].name, local, weight});
+        }
       }
     }
     hinge.under.push_back(std::move(cloth_there));
@@ -175,7 +262,8 @@ Hinge hinge_on(const Swings& swings, const Vector3& held, const refit::SkinFile&
 std::vector<Vector3> cloth_under(const Swings& swings, const refit::SkinFile& cloth,
                                  const refit::SkinFile& made) {
   const std::vector<float>& places = as_made(cloth, made).positions;
-  if (places.empty()) {
+  if (places.size() < 3 || cloth.positions.size() < 3 || !is_finite_vec(swings.from) ||
+      !std::isfinite(swings.length) || swings.length <= 1e-4f) {
     return {};
   }
   std::vector<Vector3> under{place_at(cloth.positions, nearest_to(swings.from, places))};
@@ -190,7 +278,7 @@ std::array<cut::Shape, kSwingShapes> swing_shapes(const Swings& swings,
                                                   const refit::SkinFile& cloth,
                                                   const std::vector<float>& positions) {
   std::array<cut::Shape, kSwingShapes> shapes;
-  if (cloth.positions.empty()) {
+  if (cloth.positions.size() < 3 || positions.size() < 3 || !valid_swings(swings)) {
     return shapes;
   }
   const Vector3 out = outward(cloth, nearest_to(swings.from, cloth.positions));
@@ -198,7 +286,11 @@ std::array<cut::Shape, kSwingShapes> swing_shapes(const Swings& swings,
   const std::array<Vector3, kSwingShapes> ways{out, side, scaled(side, -1.0f)};
   const float most = swings.angle * kRadians;
   for (std::size_t vertex = 0; vertex < positions.size() / 3; ++vertex) {
-    const Vector3 place = minus(place_at(positions, vertex), swings.from);
+    const Vector3 pos = place_at(positions, vertex);
+    if (!is_finite_vec(pos)) {
+      continue;
+    }
+    const Vector3 place = minus(pos, swings.from);
     const float deep = -place[2];
     if (deep <= 0.0f) {
       continue;
@@ -209,7 +301,7 @@ std::array<cut::Shape, kSwingShapes> swing_shapes(const Swings& swings,
       const float aside = share * (deep * std::sin(most) - beside * (1.0f - std::cos(most)));
       const float up = share * (deep * (1.0f - std::cos(most)) + beside * std::sin(most));
       const Vector3 move = moved(scaled(ways[number], aside), kDown, -up);
-      if (length_of(move) >= kSmallest) {
+      if (is_finite_vec(move) && length_of(move) >= kSmallest) {
         shapes[number].vertices.push_back(std::uint32_t(vertex));
         shapes[number].moves.push_back(move);
       }
@@ -218,22 +310,40 @@ std::array<cut::Shape, kSwingShapes> swing_shapes(const Swings& swings,
   return shapes;
 }
 
+void Pendulum::reset() {
+  known_ = false;
+  from_ = {};
+  weight_ = {};
+  speed_ = {};
+}
+
 SwingWeights Pendulum::step(const Swings& swings, const Hinge& hinge, const PoseOf& pose_of,
                             double seconds) {
+  if (!valid_swings(swings) || !is_finite_vec(hinge.place) || !is_finite_vec(hinge.out) ||
+      !is_finite_vec(hinge.side) || !is_finite_vec(hinge.down)) {
+    reset();
+    return {};
+  }
   const std::optional<JointPose> held = pose_of(hinge.joint);
-  if (!held) {
-    known_ = false;
+  if (!held || !is_finite_vec(held->place) || !is_finite_quat(held->turn)) {
+    reset();
     return {};
   }
   const JointPose& joint = *held;
   const Hung hung{moved(turned(joint.turn, hinge.place), joint.place, 1.0f),
                   turned(joint.turn, hinge.out), turned(joint.turn, hinge.side),
                   turned(joint.turn, hinge.down)};
+  if (!is_finite_vec(hung.from) || !is_finite_vec(hung.out) || !is_finite_vec(hung.side) ||
+      !is_finite_vec(hung.down)) {
+    reset();
+    return {};
+  }
   const float most = swings.angle * kRadians;
   const float least = std::min(pushed_out(hinge, hung, pose_of), most);
   SwingWeights weights{};
-  if (!known_ || !(seconds >= 0.0 && seconds <= kPause) ||
-      length_of(minus(hung.from, from_)) > kJump) {
+  const bool state_ok = is_finite_vec(from_) && is_finite_vec(weight_) && is_finite_vec(speed_);
+  if (!known_ || !state_ok || !(seconds >= 0.0 && seconds <= kPause) ||
+      !(length_of(minus(hung.from, from_)) <= kJump)) {
     known_ = true;
     from_ = hung.from;
     weight_ = moved(from_, kept(hung, kDown, least, most, weights), swings.length);
@@ -260,6 +370,13 @@ SwingWeights Pendulum::step(const Swings& swings, const Hinge& hinge, const Pose
     if (time > 0.0f) {
       speed_ = scaled(minus(weight_, before), 1.0f / time);
     }
+  }
+  if (!is_finite_vec(from_) || !is_finite_vec(weight_) || !is_finite_vec(speed_)) {
+    reset();
+    return {};
+  }
+  for (float& weight : weights) {
+    weight = clamp01(weight);
   }
   return weights;
 }

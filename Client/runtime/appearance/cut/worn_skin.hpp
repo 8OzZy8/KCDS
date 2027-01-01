@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace kcds::runtime::appearance::cut::worn {
@@ -36,6 +37,8 @@ struct Worn {
   void* object = nullptr;
   // The game path of the skin, in lower case with '/'.
   std::string path;
+  // A thing can have a different path after the body reshapes it.
+  bool thing = false;
 };
 
 // Every skin on a body's attachment manager but those only readied and those the game takes off.
@@ -69,6 +72,14 @@ void blend_shapes_of(void* manager, void* attachment, void* skin);
 
 // What the names of the attachments of worn things (things/worn_things.hpp) begin with.
 inline constexpr const char* kThingPrefix = "kcds_thing_";
+
+inline bool is_thing(std::string_view name, std::string_view path) {
+  return name.starts_with(kThingPrefix) ||
+         path.find("objects/kcds_things/") != std::string_view::npos;
+}
+
+// Removes any tracked blend-shape flags for an attachment that is being removed.
+void forget_attachment(void* manager, void* attachment);
 
 // How many times a skin of a body was swapped: with the same number no shape lost its weight to a
 // swap.

@@ -206,7 +206,8 @@ bool read_swings(const json::Value& value, FilePart& part) {
 bool read_game_path(const json::Value& value, std::string_view ending, std::string& path) {
   path = value.string();
   return path.size() <= kLongestPath && path.starts_with("objects/") && path.ends_with(ending) &&
-         path.find("..") == std::string::npos && kcd2s::integration::is_shape_path(path);
+         path.find("..") == std::string::npos && path.find("//") == std::string::npos &&
+         path.find("/.") == std::string::npos && kcd2s::integration::is_shape_path(path);
 }
 
 bool read_shown(const json::Value& value, things::Shown& shown) {

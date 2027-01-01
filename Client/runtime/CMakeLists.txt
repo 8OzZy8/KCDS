@@ -82,6 +82,9 @@ if(KCD2S_BUILD_TESTS)
             appearance/shape/tests/shape_file_test.cpp appearance/shape/shape_file.cpp
             appearance/shape/tests/over_body_test.cpp appearance/shape/over_body.cpp
             appearance/shape/tests/hung_things_test.cpp appearance/shape/hung_things.cpp
+            appearance/shape/shaped_skin.cpp appearance/cut/uncovered.cpp
+            appearance/cut/skin_rewrite.cpp appearance/cut/cut_mesh.cpp
+            appearance/cut/cut_opening.cpp appearance/refit/skin_file.cpp
     LIBS kcds::launcher kcd2s::integration)
   kcd2s_add_test(NAME runtime.things TARGET test_runtime_things
     SOURCES appearance/things/tests/thing_test.cpp appearance/things/thing.cpp

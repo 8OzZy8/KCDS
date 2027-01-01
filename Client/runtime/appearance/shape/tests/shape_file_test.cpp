@@ -255,6 +255,24 @@ KCD2S_TEST(shape_file, a_part_can_be_things_worn_on_a_garment) {
   KCD2S_CHECK(!with("objects/a/coat.skin", "c:/coat.skin"));
 }
 
+KCD2S_TEST(shape_file, thing_paths_need_a_name_in_every_segment) {
+  const auto accepts = [](const std::string& skin, const std::string& material) {
+    ShapeFile file;
+    return read(text(R"({"pouch":{"things":[{"from":")" + skin + R"(","material":")" + material +
+                     R"(","on":"dress.skin","vertices":[4]}]}})"),
+                file);
+  };
+  const std::string skin = "objects/a/coat.v2.skin";
+  const std::string material = "objects/coat.mtl";
+  KCD2S_CHECK(accepts(skin, material));
+  for (const std::string prefix :
+       {"objects//coat", "objects/a//coat", "objects/./coat", "objects/a/./coat",
+        "objects/.hidden/coat", "objects/a/.coat", "objects/a/"}) {
+    KCD2S_CHECK(!accepts(prefix + ".skin", material));
+    KCD2S_CHECK(!accepts(skin, prefix + ".mtl"));
+  }
+}
+
 KCD2S_TEST(shape_file, a_file_can_place_the_vertices_of_a_model) {
   ShapeFile file;
   // One vertex at 0.0001, 0.0256 and -0.0001 m.

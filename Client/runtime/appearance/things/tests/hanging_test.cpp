@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <optional>
 
 #include "kcd2s/testkit.hpp"
@@ -254,4 +255,66 @@ KCD2S_TEST(hanging, it_swings_alike_at_any_frame_rate) {
     return weights[1] - weights[2];
   };
   KCD2S_CHECK(close(after(30), after(120), 0.12f));
+}
+
+KCD2S_TEST(hanging, short_position_vectors_do_not_read_out_of_bounds) {
+  refit::SkinFile short_skin;
+  short_skin.joints.resize(1);
+  short_skin.joints[0].name = "Front";
+  short_skin.joints[0].bind = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+  for (const std::vector<float> short_pos : {std::vector<float>{1.0f}, {1.0f, 2.0f}}) {
+    short_skin.positions = short_pos;
+    KCD2S_CHECK(things::cloth_under(pouch(), short_skin, {}).empty());
+    KCD2S_CHECK(things::hinge_on(pouch(), pouch().from, short_skin, {}).joint.empty());
+    const auto shapes = things::swing_shapes(pouch(), short_skin, {0.0f, 0.21f, 0.9f});
+    for (const cut::Shape& shape : shapes) {
+      KCD2S_CHECK(shape.vertices.empty());
+    }
+  }
+  const auto shapes = things::swing_shapes(pouch(), cloth(), {0.0f, 0.21f});
+  for (const cut::Shape& shape : shapes) {
+    KCD2S_CHECK(shape.vertices.empty());
+  }
+}
+
+KCD2S_TEST(hanging, non_finite_inputs_and_state_recover_cleanly) {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const Hinge hinge = things::hinge_on(pouch(), pouch().from, cloth(), {});
+  Pendulum pendulum;
+  const SwingWeights initial = pendulum.step(pouch(), hinge, front(), 0.0);
+  for (float w : initial) {
+    KCD2S_CHECK(std::isfinite(w) && w >= 0.0f && w <= 1.0f);
+  }
+  // A non-finite joint pose resets the pendulum instead of permanently poisoning it.
+  const JointPose bad_pose{{nan, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}};
+  const SwingWeights poisoned = pendulum.step(pouch(), hinge, body(bad_pose), 1.0 / 60.0);
+  for (float w : poisoned) {
+    KCD2S_CHECK(std::isfinite(w) && w == 0.0f);
+  }
+  // Next valid frame resumes cleanly with finite bounded weights.
+  for (int frame = 0; frame < 60; ++frame) {
+    const SwingWeights weights = pendulum.step(pouch(), hinge, front(0.05f), 1.0 / 60.0);
+    for (float w : weights) {
+      KCD2S_CHECK(std::isfinite(w) && w >= 0.0f && w <= 1.0f);
+    }
+  }
+  // Degenerate swings parameters are rejected safely.
+  Swings zero_length = pouch();
+  zero_length.length = 0.0f;
+  for (float w : pendulum.step(zero_length, hinge, front(), 1.0 / 60.0)) {
+    KCD2S_CHECK(std::isfinite(w) && w == 0.0f);
+  }
+  Swings zero_angle = pouch();
+  zero_angle.angle = 0.0f;
+  for (float w : pendulum.step(zero_angle, hinge, front(), 1.0 / 60.0)) {
+    KCD2S_CHECK(std::isfinite(w) && w == 0.0f);
+  }
+  // Non-finite bind matrix yields an empty hinge.
+  refit::SkinFile bad_bind = cloth();
+  bad_bind.joints[0].bind[3] = nan;
+  KCD2S_CHECK(things::hinge_on(pouch(), pouch().from, bad_bind, {}).joint.empty());
+  // Reset clears velocity cleanly.
+  pendulum.reset();
+  const SwingWeights after_reset = pendulum.step(pouch(), hinge, front(2.0f), 1.0 / 60.0);
+  KCD2S_CHECK(close(most_of(after_reset), 0.0f, 1e-3f));
 }

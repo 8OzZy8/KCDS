@@ -2,10 +2,13 @@
 
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <utility>
 
 #include "../../cut/skin_rewrite.hpp"
+#include "../../cut/worn_skin.hpp"
+#include "../thing_selection.hpp"
 #include "kcd2s/testkit.hpp"
 
 using namespace kcds::runtime::appearance;
@@ -131,6 +134,57 @@ bool close(float a, float b) {
 }
 
 }  // namespace
+
+KCD2S_TEST(thing, a_thing_is_never_the_garment_even_after_a_skin_swap) {
+  using cut::worn::is_thing;
+  KCD2S_CHECK(is_thing("kcds_thing_3", "objects/shapes/clothing/coat.skin"));
+  KCD2S_CHECK(is_thing("coat", "data/objects/kcds_things/7/clothing/coat.skin"));
+  KCD2S_CHECK(!is_thing("coat", "objects/clothing/coat.skin"));
+  KCD2S_CHECK(!is_thing("coat_kcds_thing_0", "objects/kcds_things_extra/coat.skin"));
+}
+
+KCD2S_TEST(thing, remote_bag_changes_follow_the_latest_field_once_per_cooldown) {
+  things::Selection body;
+  const std::vector<std::shared_ptr<const things::Thing>> wanted{std::make_shared<things::Thing>()};
+  KCD2S_CHECK(body.update(wanted, 1, 0.0, true));
+  for (int tick = 1; tick < 50; ++tick) {
+    KCD2S_CHECK(!body.update(wanted, tick % 2 ? 3 : 1, tick * 0.01, true));
+    KCD2S_CHECK_EQ(body.bags, 1);
+  }
+  KCD2S_CHECK(body.update(wanted, 5, 0.5, true));
+  KCD2S_CHECK_EQ(body.bags, 5);
+  KCD2S_CHECK(!body.update(wanted, 3, 0.6, true));
+  KCD2S_CHECK(!body.update(wanted, 5, 1.0, true));
+  KCD2S_CHECK(body.update(wanted, 3, 1.01, true));
+  KCD2S_CHECK(body.update({}, 1, 1.02, true));
+  KCD2S_CHECK(body.things.empty());
+}
+
+KCD2S_TEST(thing, the_cooldown_is_per_body_and_local_changes_are_immediate) {
+  things::Selection first;
+  things::Selection second;
+  things::Selection local;
+  const std::vector<std::shared_ptr<const things::Thing>> wanted{std::make_shared<things::Thing>()};
+  KCD2S_CHECK(first.update(wanted, 1, 0.0, true));
+  KCD2S_CHECK(second.update(wanted, 1, 0.3, true));
+  KCD2S_CHECK(local.update(wanted, 1, 0.4, false));
+  KCD2S_CHECK(first.update(wanted, 3, 0.5, true));
+  KCD2S_CHECK(!second.update(wanted, 3, 0.5, true));
+  KCD2S_CHECK(local.update(wanted, 3, 0.5, false));
+  KCD2S_CHECK(second.update({std::make_shared<things::Thing>()}, 3, 0.6, true));
+}
+
+KCD2S_TEST(thing, excess_things_neither_take_slots_nor_trigger_another_look) {
+  things::Selection body;
+  std::vector<std::shared_ptr<const things::Thing>> wanted(65, std::make_shared<things::Thing>());
+  KCD2S_CHECK(body.update(wanted, 1, 0.0, true));
+  KCD2S_CHECK_EQ(body.things.size(), std::size_t(64));
+  wanted.back() = std::make_shared<things::Thing>();
+  KCD2S_CHECK(!body.update(wanted, 1, 0.1, true));
+  wanted[63] = wanted.back();
+  KCD2S_CHECK(body.update(wanted, 1, 0.2, true));
+  KCD2S_CHECK(body.things.back() == wanted[63]);
+}
 
 KCD2S_TEST(thing, only_the_pieces_asked_for_are_taken) {
   const Bytes skin = things::thing_skin(pouch(), coat().file(), dress().file());

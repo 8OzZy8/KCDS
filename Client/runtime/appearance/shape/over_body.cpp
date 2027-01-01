@@ -4,7 +4,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
+#include <optional>
 #include <utility>
 
 #include "../cut/cloth_surface.hpp"
@@ -235,13 +237,165 @@ namespace {
 // A vertex of the cloth and its share in something.
 using Share = std::pair<std::size_t, float>;
 
-std::size_t nearest_to(const Vector3& place, const std::vector<float>& positions) {
-  std::size_t nearest = 0;
-  float least = INFINITY;
+constexpr float kMaxGridCoord = 1e6f;
+constexpr std::size_t kMaxNeighborsPerVertex = 128;
+constexpr std::size_t kMaxHoldNeighbors = 512;
+constexpr std::size_t kMaxHolds = 64;
+constexpr std::size_t kMaxTotalChecks = 8'000'000;
+
+bool is_finite_vec(const Vector3& value) {
+  return std::isfinite(value[0]) && std::isfinite(value[1]) && std::isfinite(value[2]);
+}
+
+bool in_grid_range(const Vector3& value) {
+  return is_finite_vec(value) && std::fabs(value[0]) < kMaxGridCoord &&
+         std::fabs(value[1]) < kMaxGridCoord && std::fabs(value[2]) < kMaxGridCoord;
+}
+
+float dist_sq(const Vector3& a, const Vector3& b) {
+  const float dx = a[0] - b[0];
+  const float dy = a[1] - b[1];
+  const float dz = a[2] - b[2];
+  return dx * dx + dy * dy + dz * dz;
+}
+
+struct CellKey {
+  std::int32_t x = 0;
+  std::int32_t y = 0;
+  std::int32_t z = 0;
+
+  bool operator<(const CellKey& other) const {
+    if (x != other.x) {
+      return x < other.x;
+    }
+    if (y != other.y) {
+      return y < other.y;
+    }
+    return z < other.z;
+  }
+
+  bool operator==(const CellKey& other) const = default;
+};
+
+CellKey cell_of(const Vector3& place) {
+  return {std::int32_t(std::floor(place[0] / kBeside)),
+          std::int32_t(std::floor(place[1] / kBeside)),
+          std::int32_t(std::floor(place[2] / kBeside))};
+}
+
+// Flat sorted spatial hash grid over finite cloth vertices, cell size = kBeside.
+struct ClothGrid {
+  struct Entry {
+    CellKey key;
+    std::uint32_t vertex;
+  };
+
+  std::vector<Entry> entries;
+
+  explicit ClothGrid(const std::vector<float>& positions) {
+    const std::size_t count = positions.size() / 3;
+    entries.reserve(count);
+    for (std::size_t vertex = 0; vertex < count; ++vertex) {
+      const Vector3 place = place_at(positions, vertex);
+      if (in_grid_range(place)) {
+        entries.push_back({cell_of(place), std::uint32_t(vertex)});
+      }
+    }
+    std::sort(entries.begin(), entries.end(),
+              [](const Entry& a, const Entry& b) { return a.key < b.key; });
+  }
+
+  template <class Fn>
+  void for_each_nearby(const Vector3& place, std::size_t max_visits, std::size_t& total_checks,
+                       Fn&& fn) const {
+    if (!in_grid_range(place) || entries.empty()) {
+      return;
+    }
+    const CellKey center = cell_of(place);
+    const float radius_sq = kBeside * kBeside;
+    struct Candidate {
+      CellKey key;
+      float min_dist_sq;
+    };
+    std::array<Candidate, 27> candidates{};
+    std::size_t candidate_count = 0;
+    const auto axis_gap = [&](std::int32_t cell_coord, float value) {
+      const float lo = float(cell_coord) * kBeside;
+      const float hi = lo + kBeside;
+      if (value < lo) {
+        return lo - value;
+      }
+      if (value > hi) {
+        return value - hi;
+      }
+      return 0.0f;
+    };
+    for (std::int32_t dx = -1; dx <= 1; ++dx) {
+      for (std::int32_t dy = -1; dy <= 1; ++dy) {
+        for (std::int32_t dz = -1; dz <= 1; ++dz) {
+          const CellKey key{center.x + dx, center.y + dy, center.z + dz};
+          const float gx = axis_gap(key.x, place[0]);
+          const float gy = axis_gap(key.y, place[1]);
+          const float gz = axis_gap(key.z, place[2]);
+          const float min_d2 = gx * gx + gy * gy + gz * gz;
+          if (min_d2 < radius_sq) {
+            candidates[candidate_count++] = {key, min_d2};
+          }
+        }
+      }
+    }
+    std::sort(candidates.begin(), candidates.begin() + std::ptrdiff_t(candidate_count),
+              [](const Candidate& a, const Candidate& b) { return a.min_dist_sq < b.min_dist_sq; });
+    std::size_t visits = 0;
+    for (std::size_t i = 0; i < candidate_count; ++i) {
+      const CellKey key = candidates[i].key;
+      auto it = std::lower_bound(
+          entries.begin(), entries.end(), key,
+          [](const Entry& entry, const CellKey& target) { return entry.key < target; });
+      while (it != entries.end() && it->key == key) {
+        if (visits >= max_visits || total_checks >= kMaxTotalChecks) {
+          return;
+        }
+        ++visits;
+        ++total_checks;
+        fn(std::size_t(it->vertex));
+        ++it;
+      }
+    }
+  }
+};
+
+std::optional<std::size_t> nearest_in_grid(const Vector3& place, const ClothGrid& grid,
+                                           const std::vector<float>& positions, float max_dist_sq,
+                                           std::size_t max_visits, std::size_t& total_checks) {
+  std::optional<std::size_t> nearest;
+  float least_sq = max_dist_sq;
+  grid.for_each_nearby(place, max_visits, total_checks, [&](std::size_t vertex) {
+    const Vector3 candidate = place_at(positions, vertex);
+    const float d2 = dist_sq(candidate, place);
+    if (d2 < least_sq) {
+      least_sq = d2;
+      nearest = vertex;
+    }
+  });
+  return nearest;
+}
+
+std::optional<std::size_t> nearest_finite(const Vector3& place,
+                                          const std::vector<float>& positions) {
+  if (!is_finite_vec(place)) {
+    return std::nullopt;
+  }
+  std::optional<std::size_t> nearest;
+  float least_sq = INFINITY;
   for (std::size_t vertex = 0; vertex < positions.size() / 3; ++vertex) {
-    const float distance = length_of(minus(place_at(positions, vertex), place));
-    if (distance < least) {
-      least = distance;
+    const Vector3 candidate = place_at(positions, vertex);
+    if (!is_finite_vec(candidate)) {
+      continue;
+    }
+    const float d2 = dist_sq(candidate, place);
+    if (d2 < least_sq) {
+      least_sq = d2;
       nearest = vertex;
     }
   }
@@ -249,19 +403,35 @@ std::size_t nearest_to(const Vector3& place, const std::vector<float>& positions
 }
 
 // The cloth around its vertex `middle`, the nearer the more. All shares make 1.
-std::vector<Share> around(const cut::SkinSurface& cloth, std::size_t middle) {
+std::vector<Share> around(const cut::SkinSurface& cloth, const ClothGrid& grid, std::size_t middle,
+                          std::size_t& total_checks) {
   const Vector3 place = place_at(cloth.positions, middle);
   std::vector<Share> shares;
-  float all = 0.0f;
-  for (std::size_t vertex = 0; vertex < cloth.positions.size() / 3; ++vertex) {
-    const float share = 1.0f - length_of(minus(place_at(cloth.positions, vertex), place)) / kBeside;
-    if (share > 0.0f) {
-      shares.emplace_back(vertex, share);
-      all += share;
-    }
+  if (!is_finite_vec(place)) {
+    return shares;
   }
-  for (auto& [vertex, share] : shares) {
-    share /= all;
+  const float radius_sq = kBeside * kBeside;
+  float all = 0.0f;
+  grid.for_each_nearby(place, kMaxHoldNeighbors, total_checks, [&](std::size_t vertex) {
+    const Vector3 candidate = place_at(cloth.positions, vertex);
+    if (!is_finite_vec(candidate)) {
+      return;
+    }
+    const float d2 = dist_sq(candidate, place);
+    if (d2 < radius_sq) {
+      const float share = 1.0f - std::sqrt(d2) / kBeside;
+      if (share > 0.0f) {
+        shares.emplace_back(vertex, share);
+        all += share;
+      }
+    }
+  });
+  if (all > 0.0f && std::isfinite(all)) {
+    for (auto& [vertex, share] : shares) {
+      share /= all;
+    }
+  } else {
+    shares.clear();
   }
   return shares;
 }
@@ -269,17 +439,40 @@ std::vector<Share> around(const cut::SkinSurface& cloth, std::size_t middle) {
 // A place of the cloth something hangs on.
 struct Hold {
   float height = 0.0f;
-  // Away from the body.
+  // Unit vector away from the body, or zero if the cloth normal is invalid.
   Vector3 out{};
   std::vector<Share> cloth;
 };
 
-Hold hold_at(const cut::SkinSurface& cloth, const Vector3& place) {
-  const std::size_t nearest = nearest_to(place, cloth.positions);
-  const Vector3 normal = place_at(cloth.normals, nearest);
-  // A lining faces the body.
-  const float faces = normal[0] * place[0] + normal[1] * place[1] < 0.0f ? -1.0f : 1.0f;
-  return {place[2], moved({}, normal, faces), around(cloth, nearest)};
+std::optional<Hold> hold_at(const cut::SkinSurface& cloth, const ClothGrid& grid,
+                            const Vector3& place, std::size_t& total_checks) {
+  if (!is_finite_vec(place)) {
+    return std::nullopt;
+  }
+  const float radius_sq = kBeside * kBeside;
+  std::optional<std::size_t> nearest =
+      nearest_in_grid(place, grid, cloth.positions, radius_sq, kMaxHoldNeighbors, total_checks);
+  if (!nearest) {
+    nearest = nearest_finite(place, cloth.positions);
+  }
+  if (!nearest) {
+    return std::nullopt;
+  }
+  const Vector3 normal = place_at(cloth.normals, *nearest);
+  Vector3 out{};
+  if (is_finite_vec(normal)) {
+    const float len = length_of(normal);
+    if (len > 1e-5f && std::isfinite(len)) {
+      // A lining faces the body.
+      const float faces = normal[0] * place[0] + normal[1] * place[1] < 0.0f ? -1.0f : 1.0f;
+      out = moved({}, normal, faces / len);
+    }
+  }
+  std::vector<Share> shares = around(cloth, grid, *nearest, total_checks);
+  if (shares.empty()) {
+    return std::nullopt;
+  }
+  return Hold{place[2], out, std::move(shares)};
 }
 
 // As the cloth there goes, and further out towards the farthest of it: less so where it draws in,
@@ -287,18 +480,34 @@ Hold hold_at(const cut::SkinSurface& cloth, const Vector3& place) {
 Vector3 move_of(const Hold& hold, const std::vector<Vector3>& moves) {
   constexpr float kGrowing = 0.6f;
   constexpr float kDrawnIn = 0.2f;
+  if (hold.cloth.empty()) {
+    return {};
+  }
   Vector3 mean{};
   float farthest = -INFINITY;
+  bool any = false;
   for (const auto& [vertex, share] : hold.cloth) {
+    if (vertex >= moves.size() || !is_finite_vec(moves[vertex]) || !std::isfinite(share)) {
+      continue;
+    }
     mean = moved(mean, moves[vertex], share);
     farthest = std::max(farthest, dot(moves[vertex], hold.out));
+    any = true;
+  }
+  if (!any || !std::isfinite(farthest) || !is_finite_vec(mean)) {
+    return {};
   }
   const float out = dot(mean, hold.out);
-  return moved(mean, hold.out, (farthest - out) * (out > 0.0f ? kGrowing : kDrawnIn));
+  const float extra = (farthest - out) * (out > 0.0f ? kGrowing : kDrawnIn);
+  const Vector3 result = std::isfinite(extra) ? moved(mean, hold.out, extra) : mean;
+  return is_finite_vec(result) ? result : Vector3{};
 }
 
 // Between the two holds a height lies between; past the ends as at the ends.
 Vector3 move_at(float height, const std::vector<Hold>& holds, const std::vector<Vector3>& moves) {
+  if (holds.empty() || !std::isfinite(height)) {
+    return {};
+  }
   std::size_t below = 0;
   while (below < holds.size() && holds[below].height > height) {
     ++below;
@@ -307,7 +516,11 @@ Vector3 move_at(float height, const std::vector<Hold>& holds, const std::vector<
     return moves[below == 0 ? 0 : below - 1];
   }
   const Hold& upper = holds[below - 1];
-  const float share = (upper.height - height) / (upper.height - holds[below].height);
+  const float denom = upper.height - holds[below].height;
+  if (!(denom > 0.0f) || !std::isfinite(denom)) {
+    return moves[below - 1];
+  }
+  const float share = std::clamp((upper.height - height) / denom, 0.0f, 1.0f);
   return moved(moved({}, moves[below - 1], 1.0f - share), moves[below], share);
 }
 
@@ -318,20 +531,15 @@ void go_with_cloth(const cut::SkinSurface& cloth, const std::vector<PartMoves>& 
                    const std::vector<float>& positions, std::vector<PartMoves>& parts) {
   const std::size_t cloth_count = cloth.positions.size() / 3;
   const std::size_t count = positions.size() / 3;
-  if (cloth_count == 0 || cloth.normals.size() != cloth.positions.size()) {
+  if (cloth_count == 0 || count == 0 || cloth.normals.size() != cloth.positions.size()) {
     return;
   }
-  std::vector<Hold> held;
-  for (const Vector3& place : holds) {
-    // Downwards, each below the one before.
-    if (held.empty() || place[2] < held.back().height - kSmallest) {
-      held.push_back(hold_at(cloth, place));
-    }
-  }
-  std::vector<std::vector<Share>> beside;
-  for (std::size_t vertex = 0; vertex < count && held.empty(); ++vertex) {
-    beside.push_back(around(cloth, nearest_to(place_at(positions, vertex), cloth.positions)));
-  }
+  // Check compatible shape parts first before building any spatial index or hold neighborhoods.
+  struct Match {
+    std::size_t part = 0;
+    std::size_t target = 0;
+  };
+  std::vector<Match> matches;
   for (std::size_t part = 0; part < before.size() && part < after.size(); ++part) {
     const auto same = std::find_if(parts.begin(), parts.end(), [&](const auto& other) {
       return other.shape == before[part].shape;
@@ -340,18 +548,100 @@ void go_with_cloth(const cut::SkinSurface& cloth, const std::vector<PartMoves>& 
         before[part].moves.size() != cloth_count || after[part].moves.size() != cloth_count) {
       continue;
     }
-    std::vector<Vector3> held_moves;
-    for (const Hold& hold : held) {
-      held_moves.push_back(move_of(hold, after[part].moves));
+    matches.push_back({part, std::size_t(same - parts.begin())});
+  }
+  if (matches.empty()) {
+    return;
+  }
+
+  const ClothGrid grid(cloth.positions);
+  if (grid.entries.empty()) {
+    return;
+  }
+  std::size_t total_checks = 0;
+
+  std::vector<Hold> held;
+  for (const Vector3& place : holds) {
+    if (held.size() >= kMaxHolds) {
+      break;
     }
-    for (std::size_t vertex = 0; vertex < count; ++vertex) {
-      Vector3& move = same->moves[vertex];
-      if (!held.empty()) {
-        move = move_at(positions[vertex * 3 + 2], held, held_moves);
-        continue;
+    if (!is_finite_vec(place)) {
+      continue;
+    }
+    // Downwards, each below the one before.
+    if (held.empty() || place[2] < held.back().height - kSmallest) {
+      if (std::optional<Hold> hold = hold_at(cloth, grid, place, total_checks)) {
+        held.push_back(std::move(*hold));
       }
-      for (const auto& [other, share] : beside[vertex]) {
-        move = moved(move, minus(after[part].moves[other], before[part].moves[other]), share);
+    }
+  }
+
+  if (!held.empty()) {
+    for (const Match& match : matches) {
+      std::vector<Vector3> held_moves;
+      held_moves.reserve(held.size());
+      for (const Hold& hold : held) {
+        held_moves.push_back(move_of(hold, after[match.part].moves));
+      }
+      auto& out_moves = parts[match.target].moves;
+      for (std::size_t vertex = 0; vertex < count; ++vertex) {
+        const float height = positions[vertex * 3 + 2];
+        if (!std::isfinite(height)) {
+          continue;
+        }
+        const Vector3 moved_to = move_at(height, held, held_moves);
+        if (is_finite_vec(moved_to)) {
+          out_moves[vertex] = moved_to;
+        }
+      }
+    }
+    return;
+  }
+
+  // Incremental spatial-grid accumulation: avoids storing per-vertex Share vectors.
+  const float radius_sq = kBeside * kBeside;
+  std::vector<Vector3> delta_sum(matches.size(), Vector3{});
+  for (std::size_t vertex = 0; vertex < count && total_checks < kMaxTotalChecks; ++vertex) {
+    const Vector3 place = place_at(positions, vertex);
+    if (!in_grid_range(place)) {
+      continue;
+    }
+    const std::optional<std::size_t> nearest = nearest_in_grid(
+        place, grid, cloth.positions, radius_sq, kMaxNeighborsPerVertex, total_checks);
+    if (!nearest) {
+      continue;
+    }
+    const Vector3 middle = place_at(cloth.positions, *nearest);
+    std::fill(delta_sum.begin(), delta_sum.end(), Vector3{});
+    float weight_sum = 0.0f;
+    grid.for_each_nearby(middle, kMaxNeighborsPerVertex, total_checks, [&](std::size_t other) {
+      const Vector3 candidate = place_at(cloth.positions, other);
+      const float d2 = dist_sq(candidate, middle);
+      if (d2 >= radius_sq) {
+        return;
+      }
+      const float share = 1.0f - std::sqrt(d2) / kBeside;
+      if (!(share > 0.0f) || !std::isfinite(share)) {
+        return;
+      }
+      weight_sum += share;
+      for (std::size_t m = 0; m < matches.size(); ++m) {
+        const std::size_t part = matches[m].part;
+        const Vector3 delta = minus(after[part].moves[other], before[part].moves[other]);
+        if (is_finite_vec(delta)) {
+          delta_sum[m] = moved(delta_sum[m], delta, share);
+        }
+      }
+    });
+    if (!(weight_sum > 0.0f) || !std::isfinite(weight_sum)) {
+      continue;
+    }
+    const float inv = 1.0f / weight_sum;
+    for (std::size_t m = 0; m < matches.size(); ++m) {
+      Vector3& move = parts[matches[m].target].moves[vertex];
+      const Vector3 next = moved(move, delta_sum[m], inv);
+      if (is_finite_vec(next)) {
+        move = next;
       }
     }
   }

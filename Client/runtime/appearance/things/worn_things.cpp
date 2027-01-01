@@ -1,6 +1,7 @@
 #include "worn_things.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <future>
 #include <iterator>
@@ -23,6 +24,7 @@
 #include "../skin_binding.hpp"
 #include "../worn_bags.hpp"
 #include "hanging.hpp"
+#include "thing_selection.hpp"
 
 namespace kcds::runtime::appearance::things {
 namespace {
@@ -47,11 +49,15 @@ constexpr double kIdleSeconds = 30.0;
 constexpr std::size_t kMostWorking = 2;
 // Shapes that swing things on one body at a time, beside those that reshape it (worn::kMostShapes).
 constexpr std::size_t kMostSwinging = 24;
+// Reserve headroom for the game's own facial and morph shapes on the skeleton.
+constexpr std::size_t kEngineShapeHeadroom = 16;
 
 // A thing made for one garment.
 struct Made {
   std::shared_future<Written> work;
   bool done = false;
+  std::string source;
+  // Only a mounted pack has a path to release.
   std::string path;
   shape::ClothUnder cloth;
   // Null when it could not be made.
@@ -66,6 +72,7 @@ struct Made {
 struct Put {
   const Made* made = nullptr;
   bool refused = false;
+  bool pending = false;
 };
 
 // Things on a body that swing as one.
@@ -77,8 +84,9 @@ struct Swinging {
 };
 
 struct Body {
-  std::vector<std::shared_ptr<const Thing>> things;
-  std::int64_t bags = 0;
+  std::uint32_t entity_id = 0;
+  void* manager = nullptr;
+  Selection selection;
   std::map<std::string, Put> put;
   std::vector<Swinging> swinging;
   double swung_at = 0.0;
@@ -143,27 +151,40 @@ bool seen_with(const Thing& thing, std::int64_t bags) {
   }
 }
 
+void release_mount(Made& one) {
+  if (!one.path.empty()) {
+    shape::lay_on(one.path, {});
+    game_skins::release(one.path);
+    one.path.clear();
+  }
+  one.cloth = {};
+}
+
 // Mounts and loads what was written.
 void take(Made& one) {
-  const Bytes bytes = one.work.get().skin;
-  one.hinge = one.work.get().hinge;
-  one.cloth.holds = one.work.get().holds;
+  Written result = one.work.get();
   one.work = {};
   one.done = true;
-  if (bytes.empty()) {
-    game_client::log("THING %s: not a part of that skin", one.path.c_str());
+  const std::string source = std::move(one.source);
+  if (result.skin.empty()) {
+    release_mount(one);
+    game_client::log("THING %s: not a part of that skin", source.c_str());
     return;
   }
+  one.hinge = std::move(result.hinge);
+  one.cloth.holds = std::move(result.holds);
   // Below a folder for clothing, so the shapes of the body reshape it too.
   const std::string file =
-      "kcds_things/" + std::to_string(++mounted_count) + "/clothing/" + shape::model_name(one.path);
-  one.path = game_skins::mount(file, bytes);
+      "kcds_things/" + std::to_string(++mounted_count) + "/clothing/" + shape::model_name(source);
+  one.path = game_skins::mount(file, result.skin);
   one.skin = one.path.empty() ? nullptr : binding::hold_skin(one.path);
   if (!one.skin) {
+    release_mount(one);
     game_client::log("THING %s: the game did not load it", file.c_str());
     return;
   }
   shape::lay_on(one.path, std::move(one.cloth));
+  one.cloth = {};
 }
 
 Written written(const Thing& thing, const Bytes& from, const Bytes& on, const Bytes& as_made) {
@@ -192,9 +213,14 @@ Made* made_for(const Thing& thing, const std::string& cloth) {
     made.erase(found);
     return nullptr;
   }
-  one.path = thing.from;
+  one.source = thing.from;
   Bytes from = game_skins::read(thing.from);
-  one.cloth = {cloth, std::make_shared<const Bytes>(game_skins::read(cloth)), {}};
+  auto on_bytes = std::make_shared<const Bytes>(game_skins::read(cloth));
+  if (from.empty() || on_bytes->empty()) {
+    one.done = true;
+    one.cloth = {};
+    return &one;
+  }
   // A garment fitted to another body lies beside the one it was made from.
   const std::string plain = cloth.substr(0, cloth.find_last_of('/') + 1) + shape::model_name(cloth);
   Bytes unfitted = plain == cloth ? Bytes() : game_skins::read(plain);
@@ -203,11 +229,13 @@ Made* made_for(const Thing& thing, const std::string& cloth) {
   if (!one.material) {
     game_client::log("THING %s was not found", thing.material.c_str());
   }
+  one.cloth = {cloth, on_bytes, {}};
   one.work = writing.start(
-      [thing, from = std::move(from), on = one.cloth.bytes, unfitted = std::move(unfitted)] {
+      [thing, from = std::move(from), on = std::move(on_bytes), unfitted = std::move(unfitted)] {
         return written(thing, from, *on, unfitted);
       });
   if (!one.work.valid()) {
+    one.cloth = {};
     parts::release(one.material);
     made.erase(found);
   }
@@ -216,7 +244,7 @@ Made* made_for(const Thing& thing, const std::string& cloth) {
 
 bool put_on(void* manager, const std::string& name, const Made& one) {
   void* attachment = binding::own_attachment(manager, name.c_str());
-  if (!attachment) {
+  if (!attachment || binding::leaving(attachment)) {
     return false;
   }
   if (binding::bound_object(attachment)) {
@@ -236,8 +264,27 @@ bool put_on(void* manager, const std::string& name, const Made& one) {
 }
 
 void take_off(void* manager, const std::string& name) {
-  if (binding::named_attachment(manager, name.c_str())) {
+  if (void* attachment = binding::named_attachment(manager, name.c_str())) {
+    worn::forget_attachment(manager, attachment);
     binding::remove(manager, name.c_str());
+  }
+}
+
+void take_off_all(void* manager, const Body& body) {
+  if (manager && manager == body.manager) {
+    for (const auto& [name, put] : body.put) {
+      take_off(manager, name);
+    }
+  }
+}
+
+void clear_swing_weights(void* manager, const std::string& name) {
+  void* attachment = binding::named_attachment(manager, name.c_str());
+  if (!attachment || !binding::bound_object(attachment) || binding::leaving(attachment)) {
+    return;
+  }
+  for (std::size_t number = 0; number < kSwingShapes; ++number) {
+    worn::set_weight(attachment, kSwingNames[number], 0.0f);
   }
 }
 
@@ -246,25 +293,32 @@ void take_off(void* manager, const std::string& name) {
 std::string cloth_for(const Thing& thing, const std::vector<worn::Worn>& skins,
                       std::uint32_t player) {
   for (const worn::Worn& one : skins) {
-    if (!one.path.empty() && worn::is_model(one.path, thing.on)) {
+    if (!one.thing && !one.path.empty() && worn::is_model(one.path, thing.on)) {
       return shape::original_of(cut::original_of(player, one.path));
     }
   }
   return {};
 }
 
+bool same_hinge(const Hinge& a, const Hinge& b) {
+  return a.joint == b.joint && a.place == b.place && a.out == b.out && a.side == b.side &&
+         a.down == b.down;
+}
+
 // Which of its things swing together. Those that did go on.
 void find_swinging(Body& body) {
   std::vector<Swinging> found;
-  for (std::size_t index = 0; index < body.things.size(); ++index) {
-    const auto& thing = body.things[index];
+  const Selection& selection = body.selection;
+  for (std::size_t index = 0; index < selection.things.size(); ++index) {
+    const auto& thing = selection.things[index];
     const auto put = body.put.find(worn::kThingPrefix + std::to_string(index));
-    if (!thing->swings || put == body.put.end() || put->second.refused ||
-        put->second.made->hinge.joint.empty()) {
+    if (!thing->swings || put == body.put.end() || put->second.refused || put->second.pending ||
+        !put->second.made || put->second.made->hinge.joint.empty()) {
       continue;
     }
     const auto with = [&](const Swinging& one) {
-      return one.thing->on == thing->on && *one.thing->swings == *thing->swings;
+      return one.thing->on == thing->on && *one.thing->swings == *thing->swings &&
+             one.thing->held == thing->held && same_hinge(one.hinge, put->second.made->hinge);
     };
     auto group = std::find_if(found.begin(), found.end(), with);
     if (group == found.end()) {
@@ -280,13 +334,23 @@ void find_swinging(Body& body) {
 
 void swing(void* entity, void* manager, Body& body, bool close_by, double now) {
   const double seconds = now - std::exchange(body.swung_at, now);
-  if (body.swinging.empty() || (!close_by && body.still)) {
+  if (body.swinging.empty()) {
     return;
+  }
+  if (!close_by) {
+    for (Swinging& one : body.swinging) {
+      one.pendulum.reset();
+    }
+    if (body.still) {
+      return;
+    }
   }
   body.still = !close_by;
   // The engine has a place for as many shapes in use as the body has joints.
   const auto joints = std::size_t(std::max(props::entity::joint_count(entity), 0));
-  const std::size_t room = std::min(kMostSwinging, joints - std::min(joints, worn::kMostShapes));
+  const std::size_t reserved = worn::kMostShapes + kEngineShapeHeadroom;
+  const std::size_t room =
+      joints > reserved ? std::min(kMostSwinging, joints - reserved) : std::size_t(0);
   std::map<std::string, std::optional<JointPose>> poses;
   const auto pose_of = [&](const std::string& joint) {
     const auto [known, first] = poses.try_emplace(joint);
@@ -309,8 +373,10 @@ void swing(void* entity, void* manager, Body& body, bool close_by, double now) {
         continue;
       }
       for (std::size_t number = 0; number < kSwingShapes; ++number) {
-        const bool fits = weights[number] <= 0.0f || ++in_use <= room;
-        worn::set_weight(attachment, kSwingNames[number], fits ? weights[number] : 0.0f);
+        const float raw = weights[number];
+        const float clamped = std::isfinite(raw) ? std::clamp(raw, 0.0f, 1.0f) : 0.0f;
+        const bool fits = clamped <= 0.0f || ++in_use <= room;
+        worn::set_weight(attachment, kSwingNames[number], fits ? clamped : 0.0f);
       }
     }
   }
@@ -320,9 +386,11 @@ void look_at(std::uint32_t player, void* manager, Body& body) {
   const std::vector<worn::Worn> skins = worn::skins(manager);
   body.ready = true;
   std::map<std::string, Put> put;
-  for (std::size_t index = 0; index < body.things.size(); ++index) {
-    const Thing& thing = *body.things[index];
-    const std::string cloth = seen_with(thing, body.bags) ? cloth_for(thing, skins, player) : "";
+  const Selection& selection = body.selection;
+  for (std::size_t index = 0; index < selection.things.size(); ++index) {
+    const Thing& thing = *selection.things[index];
+    const std::string cloth =
+        seen_with(thing, selection.bags) ? cloth_for(thing, skins, player) : "";
     if (cloth.empty()) {
       continue;
     }
@@ -331,9 +399,13 @@ void look_at(std::uint32_t player, void* manager, Body& body) {
     const Made* one = made_for(thing, cloth);
     if (!one) {
       body.ready = false;
-      // What it had there stays until then.
+      // What it had there stays until then, with any previous swing weights cleared so they
+      // cannot freeze unaccounted across a pending replacement.
       if (before != body.put.end()) {
-        put.insert(*before);
+        clear_swing_weights(manager, name);
+        Put kept = before->second;
+        kept.pending = true;
+        put.emplace(name, kept);
       }
       continue;
     }
@@ -344,14 +416,16 @@ void look_at(std::uint32_t player, void* manager, Body& body) {
     void* attachment = binding::named_attachment(manager, name.c_str());
     const bool on = attachment && binding::bound_object(attachment);
     if (same && (on || before->second.refused)) {
-      put.insert(*before);
+      Put kept = before->second;
+      kept.pending = false;
+      put.emplace(name, kept);
       continue;
     }
     const bool taken = put_on(manager, name, *one);
     if (!taken) {
       game_client::log("THING %s: the game did not put it on", one->path.c_str());
     }
-    put[name] = {one, !taken};
+    put[name] = {one, !taken, false};
   }
   for (const auto& [name, had] : body.put) {
     if (put.count(name) == 0) {
@@ -380,10 +454,7 @@ void free_idle(double now) {
     if (!one.done || std::exchange(one.used, false) || on.count(&one) != 0) {
       return false;
     }
-    if (one.skin) {
-      shape::lay_on(one.path, {});
-      game_skins::release(one.path);
-    }
+    release_mount(one);
     parts::release(one.material);
     return true;
   });
@@ -393,43 +464,53 @@ void free_idle(double now) {
 
 void show(std::uint32_t player, void* entity,
           const std::vector<std::shared_ptr<const Thing>>& things, std::int64_t bags, bool close_by,
-          double now) {
+          double now, bool remote) {
   if (!binding::installed() || !entity) {
     return;
   }
-  auto found = bodies.find(entity);
-  if (found == bodies.end()) {
-    if (things.empty()) {
-      return;
+  if (things.empty()) {
+    if (const auto found = bodies.find(entity); found != bodies.end()) {
+      take_off_all(binding::attachment_manager(entity), found->second);
+      bodies.erase(found);
     }
-    found = bodies.try_emplace(entity).first;
+    return;
   }
-  Body& body = found->second;
-  body.shown = true;
   void* manager = binding::attachment_manager(entity);
   if (!manager) {
     return;
   }
-  const bool changed = body.things != things || body.bags != bags;
+  Body& body = bodies[entity];
+  const auto id = props::entity::id_of(entity);
+  if (body.entity_id != id || body.manager != manager) {
+    body = Body{};
+    body.entity_id = id;
+    body.manager = manager;
+  }
+  body.shown = true;
+  const bool changed = body.selection.update(things, bags, now, remote);
   if (!changed && body.ready && now - body.looked_at < kLookSeconds &&
       body.worn == worn::state_of(manager)) {
     swing(entity, manager, body, close_by, now);
     return;
   }
-  body.things = things;
-  body.bags = bags;
   body.looked_at = now;
   look_at(player, manager, body);
-  if (body.things.empty()) {
-    bodies.erase(found);
-    return;
-  }
   swing(entity, manager, body, close_by, now);
 }
 
 void keep_shown(double now) {
-  // The attachments of a body that is gone went with it.
-  std::erase_if(bodies, [](auto& entry) { return !std::exchange(entry.second.shown, false); });
+  std::erase_if(bodies, [](auto& entry) {
+    Body& body = entry.second;
+    if (std::exchange(body.shown, false)) {
+      return false;
+    }
+    // A body may have left view or been destroyed. Only touch a live entity still wearing them.
+    void* entity = props::entity::by_id(body.entity_id);
+    if (entity && entity == entry.first) {
+      take_off_all(binding::attachment_manager(entity), body);
+    }
+    return true;
+  });
   writing.free_done();
   if (game_skins::room()) {
     const auto ready = std::find_if(made.begin(), made.end(), [](const auto& entry) {
@@ -445,10 +526,7 @@ void keep_shown(double now) {
 void reset() {
   bodies.clear();
   for (auto& [id, one] : made) {
-    if (one.skin) {
-      shape::lay_on(one.path, {});
-      game_skins::release(one.path);
-    }
+    release_mount(one);
     parts::release(one.material);
   }
   made.clear();

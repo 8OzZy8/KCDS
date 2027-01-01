@@ -101,6 +101,9 @@ class Pendulum {
   SwingWeights step(const Swings& swings, const Hinge& hinge, const PoseOf& pose_of,
                     double seconds);
 
+  // Clears the simulation state so the next step starts cleanly at rest.
+  void reset();
+
  private:
   bool known_ = false;
   // In the world: what it hangs from, its weight and how fast that one goes.

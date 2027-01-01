@@ -1006,6 +1006,7 @@ void reset() {
   // Another server can stream other files at the same paths.
   mounted.clear();
   shaped.clear();
+  cloths_under.clear();
   clothes.clear();
   body_files.clear();
   files::reset();

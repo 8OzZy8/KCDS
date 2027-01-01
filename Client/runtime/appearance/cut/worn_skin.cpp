@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 #include "../../core/log.hpp"
@@ -151,11 +152,15 @@ std::vector<Worn> skins(void* manager) {
       break;
     }
     void* object = binding::bound_object(attachment);
-    if (!binding::skin_object(object) || binding::leaving(attachment) ||
-        name_of(attachment).rfind(kNextPrefix, 0) == 0) {
+    if (!binding::skin_object(object) || binding::leaving(attachment)) {
       continue;
     }
-    found.push_back({manager, attachment, object, file_of(skin_in(attachment))});
+    const std::string name = name_of(attachment);
+    if (name.starts_with(kNextPrefix)) {
+      continue;
+    }
+    Worn& worn = found.emplace_back(manager, attachment, object, file_of(skin_in(attachment)));
+    worn.thing = is_thing(name, worn.path);
   }
   return found;
 }
@@ -219,6 +224,18 @@ bool ready(const Worn& worn, void* skin) {
 void drop_unasked(void* manager) {
   if (const auto body = swapped.find(manager); body != swapped.end()) {
     body->second.seen = true;
+    if (!body->second.added_flags.empty()) {
+      std::unordered_set<void*> alive;
+      for (std::uint32_t index = 0; index < kMostAttachments; ++index) {
+        void* attachment = binding::attachment_at(manager, index);
+        if (!attachment) {
+          break;
+        }
+        alive.insert(attachment);
+      }
+      std::erase_if(body->second.added_flags,
+                    [&](const auto& entry) { return !alive.contains(entry.first); });
+    }
   }
   std::erase_if(nexts, [manager](auto& entry) {
     Next& next = entry.second;
@@ -274,8 +291,20 @@ bool swap(Worn& worn, void* skin, const std::string& path) {
 }
 
 void blend_shapes_of(void* manager, void* attachment, void* skin) {
+  if (!manager || !attachment || !skin) {
+    return;
+  }
   binding::finish_pose(manager);
   ready_shapes(attachment, skin, swapped[manager].added_flags);
+}
+
+void forget_attachment(void* manager, void* attachment) {
+  if (!manager || !attachment) {
+    return;
+  }
+  if (const auto body = swapped.find(manager); body != swapped.end()) {
+    body->second.added_flags.erase(attachment);
+  }
 }
 
 unsigned swaps(void* manager) {

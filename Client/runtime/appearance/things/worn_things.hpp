@@ -18,12 +18,13 @@
 namespace kcds::runtime::appearance::things {
 
 // Every frame, for each body that is drawn: `entity`, a body or the figure of the player `player`,
-// wears `things`, which swing when it is `near`. `bags` is what the game shows of the wearer's
-// pouch and bag (worn_bags::capture). After the cuts and shapes of the frame, which tell whose copy
-// a worn skin is.
+// wears `things`, which swing when it is `close_by`. `bags` is what the game shows of the wearer's
+// pouch and bag (worn_bags::capture). Only remote bodies coalesce changes to bags. The local body
+// and its figure update together. After the cuts and shapes of the frame, which tell whose copy a
+// worn skin is.
 void show(std::uint32_t player, void* entity,
           const std::vector<std::shared_ptr<const Thing>>& things, std::int64_t bags, bool close_by,
-          double now);
+          double now, bool remote);
 
 // Once a frame, after them: takes the next skin that is written and forgets the bodies not shown.
 void keep_shown(double now);
