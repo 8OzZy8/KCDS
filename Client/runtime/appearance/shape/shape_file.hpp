@@ -35,7 +35,7 @@
 //   parts    { <part>: { growth?: { from, step, values }, moves?: grid, hanging?: grid,
 //                        limbs?: { <limb>: values }, limbMoves?: { <limb>: grid }, lengths?: {
 //                        <joint>: share }, swings?: { <joint>: { angle?, stiffness?, damping?,
-//                        gravity? } } } }
+//                        gravity? } }, things?: [thing] } }
 //     growth and a limb's values are shares of the distance from the middle: 0.1 widens by a
 //     tenth. The values of a limb are spread evenly from its `from` to its `to`.
 //     a grid is { from: [x, y, z], step, size: [x, y, z], data }: the moves as base64 of signed
@@ -53,6 +53,19 @@
 //     30 of damping and 100 of the others at most). What is left out stays as the game has it. Only
 //     a layer for the whole body changes them. A file whose parts have nothing but swings needs no
 //     middle and no joints.
+//     things are small parts of other garments worn on this one (things/thing.hpp), seen while the
+//     part has any amount, so a script shows and hides them with it. A thing is { from, vertices,
+//     material, on, at?, turn?, scale?, held?, bends?, swings?, shown? }: the game paths of the
+//     skin it is taken from and of its material, a vertex of each of its connected pieces, the file
+//     name of the skin it is worn on, where its middle goes, the degrees it is turned around x, y
+//     and z, its size, the place whose cloth carries it in one piece (its upper end without one;
+//     the same for things that belong together), true to bend with the cloth instead, how it
+//     swings (then in one piece from the cloth it hangs from), and "pouch" or "bag" to be seen only
+//     while the game shows that of the wearer. Like swings they need no middle and no joints. A
+//     thing's swings are { from, length?, angle?, stiffness?, damping? } (things/hanging.hpp): the
+//     place it hangs from, how many metres below it its weight is (0.1), the degrees it goes at
+//     most (30; 60 at most), how firmly the cloth pulls it back (20) and how soon it comes to rest
+//     (4). Things that belong together have the same.
 //   What a part or a file has beside these is left alone, so files can hold more later.
 //   Beyond its ends a list or a grid goes on as at its end.
 //
@@ -70,6 +83,7 @@
 
 #include "../../animation/swing.hpp"
 #include "../refit/skin_file.hpp"
+#include "../things/thing.hpp"
 #include "../vectors.hpp"
 
 namespace kcds::runtime::appearance::shape {
@@ -113,7 +127,8 @@ struct FilePart {
   // One for each of the file's bones.
   std::vector<float> lengths;
   std::vector<std::pair<std::string, animation::Swing>> swings;
-  // Whether it moves vertices or joints apart, not only how joints swing.
+  std::vector<things::Thing> things;
+  // Whether it moves vertices or joints apart.
   bool reshapes = false;
 };
 
@@ -138,6 +153,7 @@ struct ShapeFile {
 
 // Joints whose swing one part changes.
 inline constexpr std::size_t kMostSwings = 8;
+inline constexpr std::size_t kMostThings = 8;
 // Degrees.
 inline constexpr float kMostSwingAngle = 30.0f;
 inline constexpr float kMostSwingForce = 100.0f;

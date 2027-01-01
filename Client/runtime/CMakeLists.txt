@@ -90,7 +90,15 @@ if(KCD2S_BUILD_TESTS)
             appearance/shape/tests/hung_things_test.cpp appearance/shape/hung_things.cpp
             appearance/shape/tests/weapon_fit_test.cpp appearance/shape/weapon_fit.cpp
             appearance/shape/tests/step_room_test.cpp appearance/shape/step_room.cpp
+            appearance/shape/shaped_skin.cpp appearance/cut/uncovered.cpp
+            appearance/cut/skin_rewrite.cpp appearance/cut/cut_mesh.cpp
+            appearance/cut/cut_opening.cpp appearance/refit/skin_file.cpp
     LIBS kcds::launcher kcd2s::integration)
+  kcd2s_add_test(NAME runtime.things TARGET test_runtime_things
+    SOURCES appearance/things/tests/thing_test.cpp appearance/things/thing.cpp
+            appearance/things/tests/hanging_test.cpp appearance/things/hanging.cpp
+            appearance/cut/skin_rewrite.cpp appearance/cut/cut_mesh.cpp
+            appearance/cut/cut_opening.cpp appearance/refit/skin_file.cpp)
   kcd2s_add_test(NAME runtime.distance_lod TARGET test_runtime_distance_lod
     SOURCES replicas/distance_lod_policy_test.cpp)
   kcd2s_add_test(NAME runtime.lod_budget_queue TARGET test_runtime_lod_budget_queue
@@ -1031,6 +1039,9 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            appearance/shape/weapon_fit.cpp
                                            appearance/shape/step_room.cpp
                                            appearance/shape/worn_shape.cpp
+                                           appearance/things/hanging.cpp
+                                           appearance/things/thing.cpp
+                                           appearance/things/worn_things.cpp
                                            appearance/refit/skin_file.cpp
                                            appearance/refit/body_fit.cpp
                                            appearance/refit/piece_fit.cpp

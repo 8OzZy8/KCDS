@@ -165,6 +165,8 @@ std::unordered_map<std::uint32_t, Body> bodies;
 std::unordered_map<std::string, Shaped> shaped;
 // The same by the path our skin is mounted at.
 std::unordered_map<std::string, Shaped*> mounted;
+// What the things (things/worn_things.hpp) are worn on, by the paths of their skins.
+std::unordered_map<std::string, ClothUnder> cloths_under;
 // The clothes worn with cut ones, by path and layers.
 std::unordered_map<std::string, Kept<cut::Cloth>> clothes;
 // The skins of the bodies themselves, by path; empty for one that could not be read.
@@ -278,8 +280,10 @@ Shaped* shaped_for(const std::string& path, const std::vector<Layer>& layers,
     game_client::log("SHAPE %s could not be read", path.c_str());
     return &one;
   }
-  one.work = writing.start([skin = std::move(skin), layers, path, over, under] {
-    return std::make_shared<ShapedSkin>(shaped_skin(skin, layers, path, over, under));
+  const auto lies_on = cloths_under.find(path);
+  const ClothUnder cloth = lies_on == cloths_under.end() ? ClothUnder() : lies_on->second;
+  one.work = writing.start([skin = std::move(skin), layers, path, over, under, cloth] {
+    return std::make_shared<ShapedSkin>(shaped_skin(skin, layers, path, over, under, cloth));
   });
   if (!one.work.valid()) {
     // Tried again in a later frame.
@@ -879,6 +883,40 @@ joint_swings::Swings shown_swings(std::uint32_t player) {
   return body == bodies.end() ? joint_swings::Swings() : swings_of(body->second);
 }
 
+std::vector<std::shared_ptr<const things::Thing>> shown_things(std::uint32_t player) {
+  std::vector<std::shared_ptr<const things::Thing>> shown;
+  const auto known = bodies.find(player);
+  if (known == bodies.end()) {
+    return shown;
+  }
+  std::set<std::string> seen;
+  for (const Layer& layer : known->second.layers) {
+    // The same file in two layers is one set of shapes.
+    if (layer.leaves || !seen.insert(layer_id(layer)).second) {
+      continue;
+    }
+    for (const FilePart& part : layer.file->parts) {
+      const auto weight = known->second.weights.find(shape_name(layer, part.name));
+      if (weight == known->second.weights.end() || weight->second.to <= 0.0f) {
+        continue;
+      }
+      for (const things::Thing& thing : part.things) {
+        // Holds the file as long as somebody has the thing.
+        shown.emplace_back(layer.file, &thing);
+      }
+    }
+  }
+  return shown;
+}
+
+void lay_on(const std::string& path, ClothUnder cloth) {
+  if (cloth.bytes) {
+    cloths_under[path] = std::move(cloth);
+  } else {
+    cloths_under.erase(path);
+  }
+}
+
 std::string original_of(const std::string& path) {
   const auto known = mounted.find(path);
   return known == mounted.end() ? path : known->second->original;
@@ -992,6 +1030,7 @@ void reset() {
   // Another server can stream other files at the same paths.
   mounted.clear();
   shaped.clear();
+  cloths_under.clear();
   clothes.clear();
   body_files.clear();
   files::reset();

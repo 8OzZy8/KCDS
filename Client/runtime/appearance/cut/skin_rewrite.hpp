@@ -99,6 +99,16 @@ std::vector<std::uint8_t> with_hiding_groups(const std::vector<std::uint8_t>& by
 std::vector<std::uint8_t> rewrite_skin(const std::vector<std::uint8_t>& bytes, const CutMesh& mesh,
                                        const std::vector<NamedShape>& shapes);
 
+// A skin with the skeleton of the skin file `on`, each drawn vertex held by `influences`, numbered
+// as that file's joints are. Its normals and tangents are turned by the rows of `rotation`. It is
+// left in no group the game hides, but for the first person's. For what rewrite_skin wrote, where
+// every vertex has an inner one of its own. Empty when a file is not such a skin or the counts
+// differ.
+std::vector<std::uint8_t> skin_held_by(const std::vector<std::uint8_t>& bytes,
+                                       const std::array<Vector3, 3>& rotation,
+                                       const std::vector<std::uint8_t>& on,
+                                       const std::vector<refit::Influence>& influences);
+
 // The skin once a cut is done, for good: `positions` (cut_opening.hpp moved_positions) in place of
 // the mesh's own and nothing left of the piece that was cut off. It has none of the cut's shapes.
 // Empty when it could not be written or nothing would be left of it.

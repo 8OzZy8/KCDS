@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -199,11 +200,15 @@ std::vector<Worn> skins(void* manager) {
       break;
     }
     void* object = binding::bound_object(attachment);
-    if (!binding::skin_object(object) || binding::leaving(attachment) ||
-        name_of(attachment).rfind(kNextPrefix, 0) == 0) {
+    if (!binding::skin_object(object) || binding::leaving(attachment)) {
       continue;
     }
-    found.push_back({manager, attachment, object, file_of(skin_in(attachment))});
+    const std::string name = name_of(attachment);
+    if (name.starts_with(kNextPrefix)) {
+      continue;
+    }
+    Worn& worn = found.emplace_back(manager, attachment, object, file_of(skin_in(attachment)));
+    worn.thing = is_thing(name, worn.path);
   }
   return found;
 }
@@ -292,6 +297,18 @@ bool ready(const Worn& worn, void* skin) {
 void drop_unasked(void* manager) {
   if (const auto body = swapped.find(manager); body != swapped.end()) {
     body->second.seen = true;
+    if (!body->second.added_flags.empty()) {
+      std::unordered_set<void*> alive;
+      for (std::uint32_t index = 0; index < kMostAttachments; ++index) {
+        void* attachment = binding::attachment_at(manager, index);
+        if (!attachment) {
+          break;
+        }
+        alive.insert(attachment);
+      }
+      std::erase_if(body->second.added_flags,
+                    [&](const auto& entry) { return !alive.contains(entry.first); });
+    }
   }
   drop_if([manager](Next& next) {
     return next.manager == manager && !std::exchange(next.asked, false);
@@ -327,7 +344,10 @@ bool swap(Worn& worn, void* skin, const std::string& path) {
   for (void* material : materials) {
     parts::release(material);
   }
-  if (bound && !binding::draw_now(worn.manager, worn.attachment)) {
+  // A skin on an attachment of ours is never drawn again when its table is taken over here. The
+  // game takes it itself at once.
+  const bool ours = name_of(worn.attachment).rfind(kThingPrefix, 0) == 0;
+  if (bound && !ours && !binding::draw_now(worn.manager, worn.attachment)) {
     game_client::log("CUT %s: its new skin is drawn some frames late", worn.path.c_str());
   }
   if (auto next = nexts.extract(worn.attachment); !next.empty()) {
@@ -335,6 +355,23 @@ bool swap(Worn& worn, void* skin, const std::string& path) {
     drop(next.mapped().manager, next.mapped().name);
   }
   return bound;
+}
+
+void blend_shapes_of(void* manager, void* attachment, void* skin) {
+  if (!manager || !attachment || !skin) {
+    return;
+  }
+  binding::finish_pose(manager);
+  ready_shapes(attachment, skin, swapped[manager].added_flags);
+}
+
+void forget_attachment(void* manager, void* attachment) {
+  if (!manager || !attachment) {
+    return;
+  }
+  if (const auto body = swapped.find(manager); body != swapped.end()) {
+    body->second.added_flags.erase(attachment);
+  }
 }
 
 unsigned swaps(void* manager) {
@@ -368,8 +405,12 @@ bool simulated(const Worn& worn) {
 }
 
 void set_weight(const Worn& worn, const std::string& shape, float weight) {
-  void* skin = skin_in(worn.attachment);
-  void* states = shapes_in(worn.attachment);
+  set_weight(worn.attachment, shape, weight);
+}
+
+void set_weight(void* attachment, const std::string& shape, float weight) {
+  void* skin = skin_in(attachment);
+  void* states = shapes_in(attachment);
   if (!skin || !states) {
     return;
   }

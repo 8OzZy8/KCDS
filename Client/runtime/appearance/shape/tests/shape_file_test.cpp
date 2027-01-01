@@ -11,6 +11,7 @@
 using namespace kcds::runtime::appearance::shape;
 using kcds::runtime::appearance::Vector3;
 namespace refit = kcds::runtime::appearance::refit;
+namespace things = kcds::runtime::appearance::things;
 namespace files = kcds::runtime::files;
 
 namespace {
@@ -130,6 +131,30 @@ KCD2S_TEST(shape_file, what_is_worn_goes_further_than_the_body) {
   KCD2S_CHECK(near(moves_of(file, both, Wear::Trousers)[0][1], {0.105f, 0.0f, 0.0f}));
 }
 
+KCD2S_TEST(shape_file, what_lies_on_cloth_stays_on_it_as_the_body_gets_slimmer) {
+  // Cloth, and a pouch from 1 to 6 cm over it.
+  const std::vector<float> over{0.2f, 0.21f, 0.23f, 0.26f};
+  std::vector<std::pair<Vector3, int>> places;
+  for (const float x : over) {
+    places.push_back({{x, 0.0f, 0.9f}, 0});
+  }
+  for (const float growth : {-0.3f, 0.3f}) {
+    ShapeFile file;
+    std::string json = text(R"({"waist":{"growth":{"from":1,"step":1,"values":[)" +
+                            std::to_string(growth) + "]}}}");
+    json.insert(1, R"("spare":{"share":0.1,"most":0.005},)");
+    KCD2S_CHECK(read(json, file));
+    const auto moves = moves_of(file, skin(places), Wear::Hanging);
+    // All the way with the body, but for the spare.
+    KCD2S_CHECK(std::fabs(moves[0][0][0] - growth * 0.2f) <= 0.0051f);
+    for (std::size_t vertex = 1; vertex < over.size(); ++vertex) {
+      const float gap = over[vertex] + moves[0][vertex][0] - over[0] - moves[0][0][0];
+      const float before = over[vertex] - over[0];
+      KCD2S_CHECK(gap > 0.69f * before && gap < 1.34f * before);
+    }
+  }
+}
+
 KCD2S_TEST(shape_file, trousers_are_named) {
   ShapeFile file;
   std::string named = text(R"({"arms":{"limbs":{"arm":[0.1]}}})");
@@ -182,6 +207,70 @@ KCD2S_TEST(shape_file, a_part_tells_how_joints_swing) {
   KCD2S_CHECK(!read(R"({"version":1,"parts":{"a":{"swings":{},
     "growth":{"from":0,"step":1,"values":[0.1]}}}})",
                     file));
+}
+
+KCD2S_TEST(shape_file, a_part_can_be_things_worn_on_a_garment) {
+  ShapeFile file;
+  const std::string whole = R"({"version":1,"parts":{"pouch":{"things":[{
+    "from":"objects/a/coat.skin","material":"objects/a/coat.mtl","on":"dress_torso.skin",
+    "vertices":[4,9],"at":[0.1,-0.2,0.9],"turn":[0,0,-270],"scale":1.5,"shown":"pouch"}]}}})";
+  KCD2S_CHECK(read(whole, file));
+  KCD2S_CHECK(!file.parts[0].reshapes && file.parts[0].things.size() == 1);
+  const things::Thing placed = file.parts[0].things[0];
+  KCD2S_CHECK(placed.vertices.size() == 2 && placed.scale == 1.5f && placed.turn[2] == -270.0f);
+  KCD2S_CHECK(placed.at && near(*placed.at, {0.1f, -0.2f, 0.9f}));
+  KCD2S_CHECK(placed.shown == things::Shown::WithPouch);
+  const auto with = [&](const std::string& before, const std::string& after) {
+    std::string changed = whole;
+    changed.replace(changed.find(before), before.size(), after);
+    return read(changed, file);
+  };
+  KCD2S_CHECK(with(R"(,"at":[0.1,-0.2,0.9],"turn":[0,0,-270],"scale":1.5,"shown":"pouch")", ""));
+  const things::Thing plain = file.parts[0].things[0];
+  KCD2S_CHECK(!plain.at && plain.scale == 1.0f && plain.shown == things::Shown::Always);
+  KCD2S_CHECK(!with(R"("pouch"}])", R"("never"}])"));
+  KCD2S_CHECK(!plain.held && !plain.bends);
+  KCD2S_CHECK(with(R"("scale":1.5)", R"("held":[0.1,0,1],"bends":true)"));
+  const things::Thing held = file.parts[0].things[0];
+  KCD2S_CHECK(held.held && near(*held.held, {0.1f, 0.0f, 1.0f}) && held.bends);
+  KCD2S_CHECK(!with(R"("scale":1.5)", R"("held":[0.1,0])"));
+  KCD2S_CHECK(!held.swings);
+  KCD2S_CHECK(with(R"("scale":1.5)", R"("swings":{"from":[0.1,0,1],"angle":45,"stiffness":60})"));
+  const things::Thing hung = file.parts[0].things[0];
+  KCD2S_CHECK(hung.swings && near(hung.swings->from, {0.1f, 0.0f, 1.0f}));
+  KCD2S_CHECK(hung.swings && hung.swings->angle == 45.0f && hung.swings->stiffness == 60.0f &&
+              hung.swings->length == things::Swings{}.length);
+  KCD2S_CHECK(!with(R"("scale":1.5)", R"("swings":{"angle":45})"));
+  KCD2S_CHECK(!with(R"("scale":1.5)", R"("swings":{"from":[0.1,0,1],"angle":61})"));
+  KCD2S_CHECK(!with(R"("scale":1.5)", R"("swings":{"from":[0.1,0,1],"length":0})"));
+  KCD2S_CHECK(!with(R"("scale":1.5)", R"("swings":true)"));
+  KCD2S_CHECK(!with(R"("scale":1.5)", R"("bends":1)"));
+  KCD2S_CHECK(!with("1.5", "0"));
+  KCD2S_CHECK(!with("-270", "361"));
+  KCD2S_CHECK(!with("[0.1,-0.2,0.9]", "[0,0]"));
+  KCD2S_CHECK(!with("dress_torso.skin", "a/dress.skin"));
+  KCD2S_CHECK(!with("[4,9]", "[-1]"));
+  KCD2S_CHECK(!with("[4,9]", "[]"));
+  KCD2S_CHECK(!with("objects/a/coat.skin", "objects/../coat.skin"));
+  KCD2S_CHECK(!with("objects/a/coat.skin", "c:/coat.skin"));
+}
+
+KCD2S_TEST(shape_file, thing_paths_need_a_name_in_every_segment) {
+  const auto accepts = [](const std::string& skin, const std::string& material) {
+    ShapeFile file;
+    return read(text(R"({"pouch":{"things":[{"from":")" + skin + R"(","material":")" + material +
+                     R"(","on":"dress.skin","vertices":[4]}]}})"),
+                file);
+  };
+  const std::string skin = "objects/a/coat.v2.skin";
+  const std::string material = "objects/coat.mtl";
+  KCD2S_CHECK(accepts(skin, material));
+  for (const std::string prefix :
+       {"objects//coat", "objects/a//coat", "objects/./coat", "objects/a/./coat",
+        "objects/.hidden/coat", "objects/a/.coat", "objects/a/"}) {
+    KCD2S_CHECK(!accepts(prefix + ".skin", material));
+    KCD2S_CHECK(!accepts(skin, prefix + ".mtl"));
+  }
 }
 
 KCD2S_TEST(shape_file, a_file_can_place_the_vertices_of_a_model) {

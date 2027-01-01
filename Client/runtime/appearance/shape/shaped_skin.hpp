@@ -42,10 +42,19 @@ bool is_clothing(const std::string& path);
 // Whether it is the body itself.
 bool is_body(const std::string& path);
 
+// The garment something is worn on (things/thing.hpp), and the places of it that one goes with
+// (go_with_cloth).
+struct ClothUnder {
+  std::string path;
+  std::shared_ptr<const std::vector<std::uint8_t>> bytes;
+  std::vector<Vector3> holds;
+};
+
 // `path`: where the game has the skin, which tells the layers it is in, and a piece that is worn
 // from the body. `over`: what is worn over it. `bodies`: for clothes, the body they are worn on.
+// `cloth`: for a thing worn on a garment, that garment, which it goes with.
 ShapedSkin shaped_skin(const std::vector<std::uint8_t>& bytes, const std::vector<Layer>& layers,
                        const std::string& path, const cut::WornOver& over = {},
-                       const std::vector<BodySkin>& bodies = {});
+                       const std::vector<BodySkin>& bodies = {}, const ClothUnder& cloth = {});
 
 }  // namespace kcds::runtime::appearance::shape
