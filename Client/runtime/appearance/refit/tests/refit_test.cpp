@@ -1255,7 +1255,7 @@ KCD2S_TEST(refit, a_loose_coat_is_drawn_in_at_the_waist_and_stays_wide_at_the_th
   settings.loose = 0.5f;
   BodyField field;
   KCD2S_CHECK(field.build(his, his.joints, his, settings));
-  constexpr std::size_t kWaistRing = 42;
+  constexpr std::size_t kWaistRing = 46;
   constexpr std::size_t kHipRing = 30;
   constexpr std::size_t kThighRing = 20;
   const auto stands_off = [&](float off, std::size_t ring) {
@@ -1270,7 +1270,7 @@ KCD2S_TEST(refit, a_loose_coat_is_drawn_in_at_the_waist_and_stays_wide_at_the_th
   KCD2S_CHECK(stands_off(0.055f, kWaistRing) > stands_off(0.05f, kWaistRing) + 0.002f);
   // Over the hips it widens evenly to what it was, so the thighs have the room they had.
   KCD2S_CHECK(stands_off(0.055f, kHipRing) > 0.040f);
-  KCD2S_CHECK(stands_off(0.055f, kHipRing) < 0.050f);
+  KCD2S_CHECK(stands_off(0.055f, kHipRing) < 0.052f);
   KCD2S_CHECK(stands_off(0.055f, kThighRing) > 0.053f);
   KCD2S_CHECK(stands_off(0.055f, 3) > 0.053f);
   // A wide sleeve or a cloak comes only so much nearer.
@@ -1347,7 +1347,7 @@ KCD2S_TEST(refit, hose_go_round_each_leg_and_a_skirt_round_both) {
   skirt.normals = {0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f};
   skirt.influences.resize(2);
   const std::vector<float> over = fit(skirt, carry(skirt.joints, his.joints), field, Worn::Clothes);
-  KCD2S_CHECK(std::fabs(over[1] - 0.1175f) < 0.001f);
+  KCD2S_CHECK(std::fabs(over[1] - 0.12f) < 0.001f);
   KCD2S_CHECK(std::fabs(over[4] - 0.09f) < 0.001f);
 }
 

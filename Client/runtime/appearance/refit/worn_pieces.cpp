@@ -123,7 +123,7 @@ constexpr char kFemaleHead[] = "Objects/characters/humans/female/head/f_head_000
 constexpr char kMaleSkeleton[] = "Objects/characters/humans/male/skeleton/male.chr";
 constexpr char kFemaleSkeleton[] = "Objects/characters/humans/female/skeleton/female.chr";
 // A new fitting gives the cached files a new name.
-constexpr char kFitVersion[] = "38";
+constexpr char kFitVersion[] = "39";
 
 // ICryPak by byte offset in its vtable: FOpen, FReadRaw, FGetSize, FClose, OpenPacks.
 constexpr std::size_t kPakOpen = 288;

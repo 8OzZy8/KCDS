@@ -26,7 +26,7 @@
 // size, so that a collar leaves as much of it bare as on him. Round her slimmer trunk and arms a
 // coat that stood off as many centimetres as on him would look wide, so it stands off by their
 // size, and what is loose is drawn in as a woman's cut is: close at the waist, wider over the
-// hips and as wide as it was from the middle of the thighs down, where the legs need the room.
+// hips and as wide as it was from the upper thighs down, where the legs need the room.
 // Last, what came to lie inside her skin or barely off it is brought out, layers in the order they
 // had on him.
 #pragma once
@@ -101,8 +101,8 @@ struct FieldSettings {
   // And this much more, as the clothes under it do not go quite the way it goes.
   float apart = 0.004f;
   // Cloth that stood farther off him than `close` keeps this share of what is over it: 1 leaves the
-  // cut as loose as it was. A skirt keeps more and more of it from the waist down and all of it at
-  // the middle of the thighs. It never lets a layer pass another one.
+  // cut as loose as it was. A skirt keeps more and more of it from the waist down and all of it
+  // over the thighs. It never lets a layer pass another one.
   float close = 0.015f;
   float loose = 1.0f;
   // `close` of hose: they stay nearer to the leg, clear of the skirts drawn in over them.

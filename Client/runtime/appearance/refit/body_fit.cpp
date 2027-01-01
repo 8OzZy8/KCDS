@@ -137,7 +137,9 @@ constexpr float kWholeTurn = 6.2831853f;
 // Clothes go with the trunk whole up to this share of the way from the chest to the shoulders.
 constexpr float kUnderArms = 0.4f;
 // The waist lies this share of the way from the hips to the chest.
-constexpr float kWaistUp = 0.35f;
+constexpr float kWaistUp = 0.5f;
+// A skirt is as loose as it was from this share of the thigh down.
+constexpr float kThighDown = 0.35f;
 // How far from the shoulder a sleeve goes with the arm whole, and how far before the hand it stops
 // to; and how far off the arm its skin lies at most (metres).
 constexpr float kShoulderEnds = 0.06f;
@@ -519,7 +521,7 @@ bool BodyField::build(const SkinFile& male_body, const std::vector<Joint>& her_j
     reaches_[kTrunk] = {(knee[2] - ankle[2]) / 2, (hips[2] + knee[2]) / 2 - ankle[2],
                         under_arms + (whole_of(kTrunk) - under_arms) * kUnderArms,
                         whole_of(kTrunk)};
-    skirt_loose_ = reaches_[kTrunk].whole;
+    skirt_loose_ = std::lerp(hips[2], knee[2], kThighDown) - ankle[2];
     waist_ = std::lerp(hips[2], chest[2], kWaistUp) - ankle[2];
   }
   for (const std::size_t side : {0, 1}) {
