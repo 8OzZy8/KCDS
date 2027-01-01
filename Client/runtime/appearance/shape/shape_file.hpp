@@ -148,6 +148,9 @@ inline constexpr std::size_t kMostFileBytes = 8 * 1024 * 1024;
 // False for a file that is not one, with the reason in `error`.
 bool parse_shape_file(const std::vector<std::uint8_t>& bytes, ShapeFile& file, std::string& error);
 
+// The level way to a place from the trunk's middle line (ShapeFile::middle).
+Vector3 off_trunk(const std::array<float, 4>& middle, const Vector3& place);
+
 // The moves of every vertex of a skin for each part of the file, in the file's order. The parts'
 // lengths take part where the layer is for the `whole_body`.
 std::vector<std::vector<Vector3>> moves_of(const ShapeFile& file, const refit::SkinFile& skin,

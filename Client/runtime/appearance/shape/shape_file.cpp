@@ -447,6 +447,11 @@ bool parse_shape_file(const std::vector<std::uint8_t>& bytes, ShapeFile& file, s
   return true;
 }
 
+Vector3 off_trunk(const std::array<float, 4>& middle, const Vector3& place) {
+  const float up = std::clamp((place[2] - middle[0]) / (middle[2] - middle[0]), 0.0f, 1.0f);
+  return {place[0], place[1] - (middle[1] + (middle[3] - middle[1]) * up), 0.0f};
+}
+
 std::vector<std::vector<Vector3>> moves_of(const ShapeFile& file, const refit::SkinFile& skin,
                                            Wear wear, bool whole_body) {
   const std::size_t count = skin.positions.size() / 3;
@@ -503,10 +508,7 @@ std::vector<std::vector<Vector3>> moves_of(const ShapeFile& file, const refit::S
                                     weight * value_at(values, along * float(values.size() - 1)));
       }
     }
-    const float up =
-        std::clamp((place[2] - file.middle[0]) / (file.middle[2] - file.middle[0]), 0.0f, 1.0f);
-    const float middle = file.middle[1] + (file.middle[3] - file.middle[1]) * up;
-    const Vector3 off_middle = {place[0], place[1] - middle, 0.0f};
+    const Vector3 off_middle = off_trunk(file.middle, place);
     add_direction(off_middle, on_trunk, outward);
     for (std::size_t part = 0; part < file.parts.size() && on_trunk > 0.0f; ++part) {
       const FilePart& one = file.parts[part];
