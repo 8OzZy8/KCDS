@@ -32,6 +32,8 @@ struct FitOptions {
   bool is_simulated = false;
   // How much wider a simulated skirt is drawn than it is simulated, metres.
   float skirt_room = 0.0f;
+  // The piece is made to be worn under armour.
+  bool under_armour = false;
   // The same for a file that holds no skirt but what hangs over one (hanging.hpp).
   float hanging_room = 0.0f;
   std::vector<Swing> swings;

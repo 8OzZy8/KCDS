@@ -620,6 +620,15 @@ KCD2S_TEST(refit, a_skirt_is_drawn_wider_from_its_top_down) {
   KCD2S_CHECK(std::fabs(skin.positions[0] - 0.1f - 0.02f / std::sqrt(5.0f)) < 1e-4f);
   KCD2S_CHECK(skin.positions[2] == 0.3f);
   KCD2S_CHECK(std::fabs(skin.positions[3]) < 1e-6f && std::fabs(skin.positions[4]) < 1e-6f);
+
+  // Under armour it is widened as much at the thighs, but drawn in beside the armour.
+  options.under_armour = true;
+  KCD2S_CHECK(read_skin(fit_piece(bytes, his.joints, field, options, simulated), skin));
+  KCD2S_CHECK(std::fabs(std::hypot(skin.positions[0] - 0.1f, skin.positions[1] - 0.2f) - 0.02f) <
+              1e-4f);
+  // Half of the top hangs on the cloth.
+  KCD2S_CHECK(std::fabs(std::hypot(skin.positions[3], skin.positions[4]) - 0.003f) < 1e-4f);
+  KCD2S_CHECK(skin.positions[3] > 0.0f && skin.positions[4] > 0.0f);
 }
 
 KCD2S_TEST(refit, a_pouch_keeps_its_size_and_hangs_outside_her_wider_hips) {

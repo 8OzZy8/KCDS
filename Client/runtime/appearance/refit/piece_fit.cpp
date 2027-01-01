@@ -20,6 +20,13 @@ using Vec3 = std::array<float, 3>;
 constexpr float kDrivenWithin = 0.01f;
 // A skirt is widened whole from this far below its top on (metres): at the thighs, not at the hips.
 constexpr float kWidensOver = 0.30f;
+// Armour that lies close over a skirt ends less than this far below its top, and is not widened.
+constexpr float kArmourEnds = 0.12f;
+// So much closer lies the top of a skirt under armour (metres), as his waist left more room between
+// them: whole as far down as this, then less and less. Lower down hose would come through it.
+constexpr float kUnderArmour = 0.006f;
+constexpr float kDrawnIn = 0.06f;
+constexpr float kDrawnInLess = 0.04f;
 // Nearer to its middle line than this it is widened less.
 constexpr float kMiddle = 0.08f;
 
@@ -168,7 +175,9 @@ void keep_over_simulated(const SkinFile& piece, const std::vector<float>& shares
 
 // Widens a skirt evenly by `room` metres away from its upright middle line, from nothing at its top
 // on.
-void widen(const std::vector<float>& shares, float room, std::vector<float>& places) {
+void widen(const std::vector<float>& shares, float room, bool under_armour,
+           std::vector<float>& places) {
+  const float from = under_armour ? kArmourEnds : 0.0f;
   Vec3 middle{};
   float whole = 0.0f;
   float top = std::numeric_limits<float>::lowest();
@@ -187,9 +196,13 @@ void widen(const std::vector<float>& shares, float room, std::vector<float>& pla
     float* place = &places[vertex * 3];
     const float x = place[0] - middle[0] / whole;
     const float y = place[1] - middle[1] / whole;
-    const float below = std::clamp((top - place[2]) / kWidensOver, 0.0f, 1.0f);
-    const float by = room * shares[vertex] * below * below * (3.0f - 2.0f * below) /
-                     std::max(std::hypot(x, y), kMiddle);
+    const float down = top - place[2];
+    const float below = std::clamp((down - from) / (kWidensOver - from), 0.0f, 1.0f);
+    float out = room * below * below * (3.0f - 2.0f * below);
+    if (under_armour) {
+      out -= kUnderArmour * (1.0f - std::clamp((down - kDrawnIn) / kDrawnInLess, 0.0f, 1.0f));
+    }
+    const float by = out * shares[vertex] / std::max(std::hypot(x, y), kMiddle);
     place[0] += x * by;
     place[1] += y * by;
   }
@@ -214,7 +227,7 @@ std::vector<std::uint8_t> fit_piece(const std::vector<std::uint8_t>& bytes,
     const std::vector<float> shares = loose_shares(skin, carried);
     keep_over_simulated(skin, shares, simulated, moved);
     if (options.skirt_room > 0.0f) {
-      widen(shares, options.skirt_room, moved);
+      widen(shares, options.skirt_room, options.under_armour, moved);
     }
     if (options.worn != Worn::Hood) {
       keep_off_skin(skin, shares, field, moved);

@@ -6,13 +6,16 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -124,7 +127,7 @@ constexpr char kFemaleHead[] = "Objects/characters/humans/female/head/f_head_000
 constexpr char kMaleSkeleton[] = "Objects/characters/humans/male/skeleton/male.chr";
 constexpr char kFemaleSkeleton[] = "Objects/characters/humans/female/skeleton/female.chr";
 // A new fitting gives the cached files a new name.
-constexpr char kFitVersion[] = "41";
+constexpr char kFitVersion[] = "45";
 
 // ICryPak by byte offset in its vtable: FOpen, FReadRaw, FGetSize, FClose, OpenPacks.
 constexpr std::size_t kPakOpen = 288;
@@ -468,6 +471,16 @@ bool keeps_her_body(const Direction& direction, std::uint32_t part) {
   return natives.name_hiding_groups && direction.made_for == kMale && part == kTorso;
 }
 
+// The game keeps the quilted coats that go under armour in a folder of their own.
+bool is_under_armour(const std::string& path) {
+  constexpr std::string_view kFolder = "/gambeson/";
+  return std::search(path.begin(), path.end(), kFolder.begin(), kFolder.end(),
+                     [](char have, char want) {
+                       const char letter = have == '\\' ? '/' : have;
+                       return std::tolower(static_cast<unsigned char>(letter)) == want;
+                     }) != path.end();
+}
+
 // Whether a part is worn on the head alone. Without the game's heads it stays as it was made.
 bool on_head(std::uint32_t part) {
   return part == kHead || part == kFace;
@@ -518,6 +531,7 @@ bool fit_element(Direction& direction, const std::string& file_path, const std::
     SimulatedMesh simulated;
     if (direction.made_for == kMale) {
       options.skirt_room = part == kWaist || part == kTorso ? kSkirtRoom : 0.0f;
+      options.under_armour = is_under_armour(folder + model);
       options.hanging_room = kBeltRoom;
     }
     options.is_simulated = true;
