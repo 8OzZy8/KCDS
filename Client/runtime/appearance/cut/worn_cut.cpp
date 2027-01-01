@@ -1046,6 +1046,7 @@ void show(std::uint32_t player, void* entity, void* local, const Fields& fields,
   if (!entity) {
     return;
   }
+  worn::heed_dressing(binding::attachment_manager(entity));
   if (!(body.fields == fields) && !(body.unread && *body.unread == fields)) {
     std::vector<integration::ModelCut> orders;
     if (!integration::parse_model_cuts(fields.cuts, fields.steps, orders)) {

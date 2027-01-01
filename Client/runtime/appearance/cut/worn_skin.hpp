@@ -56,6 +56,10 @@ bool is_model(const std::string& path, const std::string& model);
 // the piece would be gone for some frames. Also true when the game takes too long.
 bool ready(const Worn& worn, void* skin);
 
+// Every frame before ready(). While the game dresses the body, keep our hidden skins off it.
+// If the wait times out, ready() allows a direct swap.
+void heed_dressing(void* manager);
+
 // Once a second for a body: takes away what ready() put on it and nobody asked for since.
 void drop_unasked(void* manager);
 
@@ -78,7 +82,7 @@ bool simulated(const Worn& worn);
 // The weight of a shape of the skin worn, by its name.
 void set_weight(const Worn& worn, const std::string& shape, float weight);
 
-// Every some seconds: forgets the bodies drop_unasked() was not called for since the last time.
+// Every few seconds, forget bodies seen by neither heed_dressing() nor drop_unasked().
 // Another body can come to lie where one that is gone was.
 void forget_gone();
 

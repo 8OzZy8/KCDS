@@ -72,7 +72,7 @@ if(KCD2S_BUILD_TESTS)
   kcd2s_add_test(NAME runtime.mounted_packs TARGET test_runtime_mounted_packs
     SOURCES appearance/tests/mounted_packs_test.cpp)
   kcd2s_add_test(NAME runtime.cut TARGET test_runtime_cut
-    SOURCES appearance/cut/tests/cut_test.cpp appearance/cut/tests/cut_blades_test.cpp appearance/cut/cut_mesh.cpp
+    SOURCES appearance/cut/tests/cut_test.cpp appearance/cut/tests/cut_blades_test.cpp appearance/cut/tests/quiet_body_test.cpp appearance/cut/cut_mesh.cpp
             appearance/cut/cut_opening.cpp
             appearance/cut/blade_path.cpp appearance/cut/tests/blade_path_test.cpp
             appearance/cut/tests/cloth_mesh_test.cpp
