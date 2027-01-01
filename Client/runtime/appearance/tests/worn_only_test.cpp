@@ -25,6 +25,7 @@ struct Item {
 std::vector<std::unique_ptr<Item>> bag;
 int actor = 0;
 int entity = 0;
+bool refuses = false;
 
 ItemClassId class_of(std::uint8_t number) {
   ItemClassId id{};
@@ -46,6 +47,7 @@ std::ptrdiff_t worn(std::uint8_t number) {
 void start() {
   worn_only::reset(nullptr);
   bag.clear();
+  refuses = false;
 }
 
 }  // namespace
@@ -71,6 +73,9 @@ void set_worn_only(void* item, bool worn_only_item) {
 namespace kcds::runtime::appearance::outfit {
 
 bool wear(void*, void* item, bool on) {
+  if (on && refuses) {
+    return false;
+  }
   static_cast<Item*>(item)->worn = on;
   return true;
 }
@@ -105,6 +110,26 @@ KCD2S_TEST(worn_only, a_dropped_piece_comes_back_only_with_a_new_list) {
   KCD2S_CHECK(bag.empty());
   worn_only::keep(&actor, &entity, {class_of(1)}, 2);
   KCD2S_CHECK(worn(1) == 1);
+}
+
+KCD2S_TEST(worn_only, a_refused_piece_is_tried_again_with_a_new_list) {
+  start();
+  refuses = true;
+  worn_only::keep(&actor, &entity, {class_of(1)}, 1);
+  KCD2S_CHECK(bag.size() == 1 && worn(1) == 0);
+  refuses = false;
+  worn_only::keep(&actor, &entity, {class_of(1)}, 1);
+  KCD2S_CHECK(worn(1) == 0);
+  worn_only::keep(&actor, &entity, {class_of(1)}, 2);
+  KCD2S_CHECK(bag.size() == 1 && worn(1) == 1);
+}
+
+KCD2S_TEST(worn_only, a_piece_taken_off_by_hand_stays_off) {
+  start();
+  worn_only::keep(&actor, &entity, {class_of(1)}, 1);
+  bag.front()->worn = false;
+  worn_only::keep(&actor, &entity, {class_of(1), class_of(2)}, 2);
+  KCD2S_CHECK(bag.size() == 2 && worn(1) == 0 && worn(2) == 1);
 }
 
 KCD2S_TEST(worn_only, leaving_takes_the_pieces_away) {

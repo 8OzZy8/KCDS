@@ -14,6 +14,8 @@ using kcd2s::integration::ItemClassId;
 struct Piece {
   ItemClassId item_class{};
   void* item = nullptr;
+  // It was put on once. Later the player may take it off by hand.
+  bool put_on = false;
 };
 
 Logger log_line = nullptr;
@@ -56,12 +58,13 @@ void keep(void* actor, void* entity, const std::vector<ItemClassId>& wanted,
     }
   }
   pieces = std::move(kept);
-  // New ones are made and put on once.
+  // New ones are made and put on once. One the game refused is tried again with every new list.
   for (const ItemClassId& item_class : wanted) {
-    const bool have = std::any_of(pieces.begin(), pieces.end(), [&](const Piece& piece) {
+    const auto have = std::find_if(pieces.begin(), pieces.end(), [&](const Piece& piece) {
       return piece.item_class == item_class && inventory::holds(piece.item);
     });
-    if (have) {
+    if (have != pieces.end()) {
+      have->put_on = have->put_on || outfit::wear(actor, have->item, true);
       continue;
     }
     void* item = outfit::create_item_in_inventory(entity, item_class);
@@ -77,7 +80,7 @@ void keep(void* actor, void* entity, const std::vector<ItemClassId>& wanted,
     pieces.erase(std::remove_if(pieces.begin(), pieces.end(),
                                 [&](const Piece& piece) { return piece.item_class == item_class; }),
                  pieces.end());
-    pieces.push_back(Piece{item_class, item});
+    pieces.push_back(Piece{item_class, item, on});
     if (log_line) {
       log_line("WORN %s made and %s",
                kcd2s::integration::item_class_text(item_class).substr(0, 8).c_str(),

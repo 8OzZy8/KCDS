@@ -2,8 +2,8 @@
 // a noose, a sack, shackles. The server sends the whole list (WORN); a class new to it is made in
 // the player's inventory, marked worn only (inventory/stock_projection.hpp: no stock keeps or takes
 // it, no scan reports it) and put on once; a class gone from it is taken off and away. The player
-// may take a piece off by hand; it is not put on again until the list changes. Everyone else sees
-// the pieces through the player's outfit.
+// may take a piece off by hand; it stays off while the list has it. One the game refused to put on
+// is tried again with the next list. Everyone else sees the pieces through the player's outfit.
 //
 // Engine thread only.
 #pragma once
