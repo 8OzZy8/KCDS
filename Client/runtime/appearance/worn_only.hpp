@@ -3,7 +3,10 @@
 // the player's inventory, marked worn only (inventory/stock_projection.hpp: no stock keeps or takes
 // it, no scan reports it) and put on once; a class gone from it is taken off and away. The player
 // may take a piece off by hand; it stays off while the list has it. One the game refused to put on
-// is tried again with the next list. Everyone else sees the pieces through the player's outfit.
+// is tried again with the next list. A piece the game did not take away stays worn only and is
+// tried again on every call. A piece is known by its address, handle and class together: an item
+// at the same address with another handle or class is the player's own and is never touched.
+// Everyone else sees the pieces through the player's outfit.
 //
 // Engine thread only.
 #pragma once

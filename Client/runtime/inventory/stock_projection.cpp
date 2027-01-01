@@ -5,8 +5,10 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <iterator>
 #include <cstring>
+#include <functional>
+#include <iterator>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -152,18 +154,35 @@ NativeItem read_item(void* item) {
   return native;
 }
 
-// Items the player wears for a while outside their inventory (Player.wearItem), by
-// handle: no stock keeps or takes them and no scan reports them.
-std::unordered_set<std::uint64_t> worn_only;
+struct ItemIdentityHash {
+  std::size_t operator()(const ItemIdentity& identity) const noexcept {
+    static_assert(sizeof(integration::Guid) == 2 * sizeof(std::uint64_t));
+    std::uint64_t lo = 0;
+    std::uint64_t hi = 0;
+    std::memcpy(&lo, identity.item_class.data(), sizeof(lo));
+    std::memcpy(&hi, identity.item_class.data() + sizeof(lo), sizeof(hi));
+    std::size_t seed = std::hash<std::uint64_t>{}(identity.handle);
+    seed ^= std::hash<std::uint64_t>{}(lo) + static_cast<std::size_t>(0x9e3779b97f4a7c15ULL) +
+            (seed << 6) + (seed >> 2);
+    seed ^= std::hash<std::uint64_t>{}(hi) + static_cast<std::size_t>(0x9e3779b97f4a7c15ULL) +
+            (seed << 6) + (seed >> 2);
+    return seed;
+  }
+};
 
-// The inventory's items in its own order, the worn-only ones too.
-std::vector<void*> all_items(void* inventory) {
-  std::vector<void*> items;
+// Items the player wears for a while outside their inventory (Player.wearItem), by
+// handle and class: no stock keeps or takes them and no scan reports them.
+std::unordered_set<ItemIdentity, ItemIdentityHash> worn_only;
+
+// The inventory's items in its own order, the worn-only ones too. Returns nullopt if iterator
+// creation fails, so callers can distinguish enumeration failure from an empty inventory.
+std::optional<std::vector<void*>> all_items(void* inventory) {
   void* container = static_cast<std::uint8_t*>(inventory) + kInventoryItems;
   void* iterator = slot<void*(__fastcall*)(void*)>(container, kMakeIterator)(container);
   if (!iterator) {
-    return items;
+    return std::nullopt;
   }
+  std::vector<void*> items;
   while (void** entry = slot<void**(__fastcall*)(void*)>(iterator, kIteratorNext)(iterator)) {
     if (*entry) {
       items.push_back(*entry);
@@ -176,10 +195,34 @@ std::vector<void*> all_items(void* inventory) {
 // The inventory's items in its own order, the worn-only ones left out.
 std::vector<NativeItem> read_items(void* inventory) {
   std::vector<NativeItem> items;
-  for (void* item : all_items(inventory)) {
+  const std::optional<std::vector<void*>> all = all_items(inventory);
+  if (!all) {
+    return items;
+  }
+  // Drop stale worn-only identities when reading the local player's inventory so pieces that
+  // disappeared externally (or across a reset without an actor) do not linger forever.
+  const bool prune_worn_only = !worn_only.empty() && inventory == local_inventory();
+  std::unordered_set<ItemIdentity, ItemIdentityHash> present;
+  if (prune_worn_only) {
+    present.reserve(all->size());
+  }
+  for (void* item : *all) {
     NativeItem native = read_item(item);
-    if (!worn_only.count(native.handle)) {
+    const ItemIdentity identity{native.handle, native.item_class};
+    if (prune_worn_only) {
+      present.insert(identity);
+    }
+    if (!worn_only.count(identity)) {
       items.push_back(native);
+    }
+  }
+  if (prune_worn_only) {
+    for (auto it = worn_only.begin(); it != worn_only.end();) {
+      if (!present.count(*it)) {
+        it = worn_only.erase(it);
+      } else {
+        ++it;
+      }
     }
   }
   return items;
@@ -886,13 +929,29 @@ std::vector<void*> items_in(void* inventory) {
   return items;
 }
 
-bool holds(void* item) {
+ItemIdentity identity_of(void* item) {
+  ItemIdentity identity;
+  if (!installed || !item) {
+    return identity;
+  }
+  identity.handle = at<std::uint64_t>(item, kItemHandle);
+  if (void* item_class = at<void*>(item, kItemClass)) {
+    identity.item_class = at<integration::Guid>(item_class, kClassGuid);
+  }
+  return identity;
+}
+
+bool holds(void* item, const ItemIdentity& identity) {
   void* inventory = installed ? local_inventory() : nullptr;
   if (!inventory || !item) {
     return false;
   }
-  const std::vector<void*> items = all_items(inventory);
-  return std::find(items.begin(), items.end(), item) != items.end();
+  // The item is read only once the inventory listed it, so a freed address is never read.
+  const std::optional<std::vector<void*>> items = all_items(inventory);
+  if (!items || std::find(items->begin(), items->end(), item) == items->end()) {
+    return false;
+  }
+  return identity_of(item) == identity;
 }
 
 std::vector<std::pair<std::uint64_t, integration::Guid>> local_item_classes() {
@@ -908,24 +967,51 @@ std::vector<std::pair<std::uint64_t, integration::Guid>> local_item_classes() {
 }
 
 void set_worn_only(void* item, bool worn_only_item) {
-  if (!item) {
+  void* inventory = installed ? local_inventory() : nullptr;
+  if (!inventory || !item) {
     return;
   }
-  const std::uint64_t handle = read_item(item).handle;
+  // Read the identity only after confirming the inventory still lists `item`.
+  const std::optional<std::vector<void*>> items = all_items(inventory);
+  if (!items || std::find(items->begin(), items->end(), item) == items->end()) {
+    return;
+  }
+  const ItemIdentity identity = identity_of(item);
   if (worn_only_item) {
-    worn_only.insert(handle);
+    worn_only.insert(identity);
   } else {
-    worn_only.erase(handle);
+    worn_only.erase(identity);
   }
 }
 
 bool take_unit(void* item) {
-  void* inventory = local_inventory();
-  if (!installed || !inventory || !item) {
+  void* inventory = installed ? local_inventory() : nullptr;
+  if (!inventory || !item) {
     return false;
   }
-  take_units(inventory, read_item(item), 1);
-  return true;
+  // Confirm `item` is currently held before reading it or calling native removal.
+  const std::optional<std::vector<void*>> before = all_items(inventory);
+  if (!before || std::find(before->begin(), before->end(), item) == before->end()) {
+    return false;
+  }
+  const NativeItem native = read_item(item);
+  const ItemIdentity identity{native.handle, native.item_class};
+  take_units(inventory, native, 1);
+  // InventoryRemove's return convention is undocumented and unused elsewhere; verify the
+  // post-condition directly against the inventory list instead of assuming success.
+  const std::optional<std::vector<void*>> after = all_items(inventory);
+  if (!after) {
+    return false;
+  }
+  if (std::find(after->begin(), after->end(), item) == after->end()) {
+    return true;
+  }
+  // Safe to read: `item` is still listed in `after`. A changed handle or class means the
+  // original item was removed and its address was reused immediately.
+  if (!(identity_of(item) == identity)) {
+    return true;
+  }
+  return at<std::uint32_t>(item, kItemAmount) < native.amount;
 }
 
 void reset() {

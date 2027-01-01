@@ -105,7 +105,8 @@ bool row_of(std::uint64_t handle, std::string& row, std::uint64_t& revision);
 std::vector<void*> items_of(const std::string& row);
 
 // Takes one unit of an item of the local player's inventory away, as a script would; the next
-// scan reports it. False without the inventory.
+// scan reports it. False without the inventory, when the item is not held, or when it stayed
+// in the inventory with the same handle, class and amount.
 bool take_unit(void* item);
 
 // Marks an item of the local inventory as worn only (Player.wearItem), or not any more:
@@ -131,8 +132,24 @@ void* local_player_inventory();
 // natives).
 std::vector<void*> items_in(void* inventory);
 
-// Whether the local player's inventory holds the item, a worn-only one too.
-bool holds(void* item);
+// Who an item is beyond its address: its handle and its class. The game may give the address of
+// an item that went to another one, so an address alone does not say the item is still there.
+struct ItemIdentity {
+  std::uint64_t handle = 0;
+  kcd2s::integration::Guid item_class{};
+};
+
+inline bool operator==(const ItemIdentity& a, const ItemIdentity& b) {
+  return a.handle == b.handle && a.item_class == b.item_class;
+}
+
+// The handle and class of an item the caller knows to be alive (one just made); empty for null or
+// without the natives.
+ItemIdentity identity_of(void* item);
+
+// Whether the local player's inventory holds the item, a worn-only one too: an item at that
+// address whose handle and class are the identity's.
+bool holds(void* item, const ItemIdentity& identity);
 
 // The handle and class of every item of the local player's inventory; empty without one.
 std::vector<std::pair<std::uint64_t, kcd2s::integration::Guid>> local_item_classes();
