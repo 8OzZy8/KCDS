@@ -22,10 +22,19 @@ constexpr int kNone = -1;
 
 // For each joint the first above it that is the piece's own as well, or itself, when it hangs from
 // the trunk; kNone for the others. The file does not name every joint of the limbs: the toes of a
-// boot are not a thing hung on it.
+// boot are not a thing hung on it. Nor does it name the root of a man's piece that a woman wears,
+// which is of the trunk as well when the trunk stands on it.
 std::vector<int> own_joints(const ShapeFile& file, const std::vector<refit::Joint>& joints) {
   std::vector<int> own(joints.size(), kNone);
   std::vector<bool> on_trunk(joints.size(), false);
+  std::vector<bool> bears_trunk(joints.size(), false);
+  for (const refit::Joint& joint : joints) {
+    const auto known = file.joints.find(joint.name);
+    if (joint.parent >= 0 && joint.parent < int(joints.size()) && known != file.joints.end() &&
+        known->second == ShapeFile::kTrunk) {
+      bears_trunk[std::size_t(joint.parent)] = true;
+    }
+  }
   for (std::size_t index = 0; index < joints.size(); ++index) {
     const refit::Joint& joint = joints[index];
     // A joint's parent stands before it.
@@ -40,7 +49,11 @@ std::vector<int> own_joints(const ShapeFile& file, const std::vector<refit::Join
                         (!below || on_trunk[std::size_t(joint.parent)]);
       continue;
     }
-    on_trunk[index] = below && on_trunk[std::size_t(joint.parent)];
+    if (!below) {
+      on_trunk[index] = bears_trunk[index];
+      continue;
+    }
+    on_trunk[index] = on_trunk[std::size_t(joint.parent)];
     if (!on_trunk[index] || joint.name.rfind(kClothJoint, 0) == 0) {
       continue;
     }
@@ -129,12 +142,24 @@ std::shared_ptr<const HungThings> things_hung(const ShapeFile& file, const refit
     found->things.push_back(std::move(thing));
   }
   found->positions = skin.positions;
+  found->middle = file.middle;
   return found;
 }
 
 namespace {
 
-// How far a thing goes along `way`, which has length 1.
+// Whether a thing that goes this way, which has length 1, goes towards the middle of the trunk.
+bool goes_inwards(const HungThings& hung, const HungThings::Thing& thing, const Vector3& way) {
+  // The cosine of 60 degrees: a thing that mostly rises or sinks goes neither in nor out.
+  constexpr float kClearly = 0.5f;
+  Vector3 out{};
+  for (const auto& [vertex, share] : thing) {
+    out = moved(out, off_trunk(hung.middle, place_at(hung.positions, vertex)), share);
+  }
+  return dot(way, out) < -kClearly * length_of(out);
+}
+
+// How far a thing goes along `way`, which has length 1 and points away from its back.
 float reach_of(const HungThings& hung, const HungThings::Thing& thing,
                const std::vector<Vector3>& moves, const Vector3& way) {
   // Of the vertices behind each other in columns this wide the last is on the back, metres.
@@ -181,6 +206,11 @@ void keep_whole(const HungThings& hung, std::vector<Vector3>& moves) {
     const float length = length_of(way);
     for (float& part : way) {
       part = length > 0.0f ? part / length : 0.0f;
+    }
+    // Seen from the body, the farthest place of a back that goes inwards is the one that goes
+    // least.
+    if (goes_inwards(hung, thing, way)) {
+      way = moved({}, way, -1.0f);
     }
     const float reach = reach_of(hung, thing, moves, way);
     for (const auto& [vertex, share] : thing) {

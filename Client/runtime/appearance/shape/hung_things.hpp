@@ -26,6 +26,8 @@ struct HungThings {
   std::vector<Thing> things;
   // Places of the skin's vertices.
   std::vector<float> positions;
+  // The middle line of the trunk they hang on (ShapeFile::middle).
+  std::array<float, 4> middle{};
 };
 
 // The things on a skin with this surface, null for none. Only pieces apart from the rest of the
@@ -35,8 +37,8 @@ std::shared_ptr<const HungThings> things_hung(const ShapeFile& file, const refit
                                               const cut::SkinSurface& surface);
 
 // Gives every vertex of a thing the same move: nearly that of the place on its back that goes
-// farthest, so what it lies on does not come through. That is often a skin of its own, but goes as
-// the thing's back does.
+// farthest out, or least inwards, so what it lies on does not come through. That is often a skin of
+// its own, but goes as the thing's back does.
 void keep_whole(const HungThings& hung, std::vector<std::array<float, 3>>& moves);
 
 }  // namespace kcds::runtime::appearance::shape

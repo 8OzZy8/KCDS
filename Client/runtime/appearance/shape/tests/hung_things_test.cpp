@@ -64,6 +64,7 @@ std::vector<Vector3> growth(const Piece& piece) {
 
 shape::ShapeFile body() {
   shape::ShapeFile file;
+  file.middle = {0.0f, 0.0f, 1.0f, 0.0f};
   file.joints = {{"Spine", shape::ShapeFile::kTrunk}};
   return file;
 }
@@ -92,6 +93,71 @@ KCD2S_TEST(hung_things, a_pouch_goes_in_one_piece_as_its_back_does) {
   for (const std::size_t vertex : {0, 1, 2, 3, 16, 17, 18, 19}) {
     KCD2S_CHECK(moves[vertex] == before[vertex]);
   }
+}
+
+KCD2S_TEST(hung_things, a_pouch_does_not_sink_into_narrower_cloth) {
+  const Piece piece = dress_with_pouch();
+  const auto hung = shape::things_hung(body(), piece.skin, piece.surface);
+  KCD2S_CHECK(hung);
+  if (!hung) {
+    return;
+  }
+  auto moves = growth(piece);
+  for (Vector3& move : moves) {
+    move = moved({}, move, -1.0f);
+  }
+  shape::keep_whole(*hung, moves);
+  // Its back would have gone 6 to 7 cm in, its front up to 11.
+  const float together = moves[4][1];
+  KCD2S_CHECK(together < -0.0599f && together > -0.064f);
+  for (std::size_t vertex = 4; vertex < 14; ++vertex) {
+    KCD2S_CHECK(moves[vertex][0] == 0.0f && moves[vertex][1] == together);
+  }
+}
+
+KCD2S_TEST(hung_things, a_pouch_goes_the_same_wherever_the_middle_of_the_trunk_is) {
+  const Piece piece = dress_with_pouch();
+  Piece behind = piece;
+  for (std::size_t y = 1; y < behind.skin.positions.size(); y += 3) {
+    behind.skin.positions[y] -= 0.1f;
+  }
+  behind.surface.positions = behind.skin.positions;
+  shape::ShapeFile file = body();
+  file.middle[1] = file.middle[3] = -0.1f;
+  const auto hung = shape::things_hung(body(), piece.skin, piece.surface);
+  const auto hung_behind = shape::things_hung(file, behind.skin, behind.surface);
+  KCD2S_CHECK(hung && hung_behind);
+  if (!hung || !hung_behind) {
+    return;
+  }
+  for (const float way : {1.0f, -1.0f}) {
+    auto moves = growth(piece);
+    for (Vector3& move : moves) {
+      move = moved({}, move, way);
+    }
+    auto moves_behind = moves;
+    shape::keep_whole(*hung, moves);
+    shape::keep_whole(*hung_behind, moves_behind);
+    KCD2S_CHECK(std::fabs(moves[4][1] - moves_behind[4][1]) < 1e-4f);
+  }
+}
+
+KCD2S_TEST(hung_things, a_pouch_hangs_on_a_piece_with_another_root_too) {
+  Piece piece = dress_with_pouch();
+  // A man's piece on a woman: the file for her body does not name its root.
+  std::vector<refit::Joint> joints = {{"Human_Male", -1, {}}};
+  for (refit::Joint joint : piece.skin.joints) {
+    ++joint.parent;
+    joints.push_back(joint);
+  }
+  piece.skin.joints = joints;
+  for (refit::Influence& influence : piece.skin.influences) {
+    for (std::size_t k = 0; k < influence.joints.size(); ++k) {
+      influence.joints[k] += influence.weights[k] > 0.0f ? 1 : 0;
+    }
+  }
+  const auto hung = shape::things_hung(body(), piece.skin, piece.surface);
+  KCD2S_CHECK(hung && hung->things.size() == 1);
 }
 
 KCD2S_TEST(hung_things, what_is_sewn_to_the_cloth_bends_with_it) {
@@ -133,9 +199,38 @@ KCD2S_TEST(hung_things, a_boot_is_no_thing_hung_on_the_foot) {
 KCD2S_TEST(hung_things, a_thing_that_does_not_move_stays) {
   const Piece piece = dress_with_pouch();
   const auto hung = shape::things_hung(body(), piece.skin, piece.surface);
+  KCD2S_CHECK(hung);
+  if (!hung) {
+    return;
+  }
   std::vector<Vector3> moves(piece.skin.influences.size(), Vector3{});
   shape::keep_whole(*hung, moves);
   for (const Vector3& move : moves) {
     KCD2S_CHECK(move == Vector3{});
+  }
+}
+
+KCD2S_TEST(hung_things, zero_middle_produces_finite_off_trunk) {
+  const std::array<float, 4> zero_middle{};
+  const Vector3 off = shape::off_trunk(zero_middle, {0.1f, 0.2f, 0.5f});
+  KCD2S_CHECK(std::isfinite(off[0]) && std::isfinite(off[1]) && std::isfinite(off[2]));
+  KCD2S_CHECK(off[0] == 0.1f && off[1] == 0.2f && off[2] == 0.0f);
+  const Vector3 on_origin = shape::off_trunk(zero_middle, {0.0f, 0.0f, 0.0f});
+  KCD2S_CHECK(std::isfinite(on_origin[0]) && std::isfinite(on_origin[1]) &&
+              std::isfinite(on_origin[2]));
+  KCD2S_CHECK(on_origin[0] == 0.0f && on_origin[1] == 0.0f && on_origin[2] == 0.0f);
+
+  const Piece piece = dress_with_pouch();
+  shape::ShapeFile file = body();
+  file.middle = zero_middle;
+  const auto hung = shape::things_hung(file, piece.skin, piece.surface);
+  KCD2S_CHECK(hung);
+  if (!hung) {
+    return;
+  }
+  auto moves = growth(piece);
+  shape::keep_whole(*hung, moves);
+  for (const Vector3& move : moves) {
+    KCD2S_CHECK(std::isfinite(move[0]) && std::isfinite(move[1]) && std::isfinite(move[2]));
   }
 }
