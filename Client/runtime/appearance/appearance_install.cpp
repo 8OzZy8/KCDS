@@ -17,7 +17,7 @@
 #include "worn_only.hpp"
 #include "../inventory/quickslots.hpp"
 #include "player_skeleton.hpp"
-#include "refit/women_pieces.hpp"
+#include "refit/worn_pieces.hpp"
 #include "script_gender.hpp"
 #include "unisex_clothing.hpp"
 
@@ -97,7 +97,7 @@ void install_appearance_guards(const kcds::runtime::book::Natives& natives) {
           "48 8B C4 48 89 58 08 48 89 68 10 48 89 70 18 48 89 78 20 41 55 41 56 41 57 48 "
           "83 EC 60 4C 8B E9"));
   log("APPEARANCE unisex clothing %s", unisex ? "installed" : "unavailable");
-  // Men's pieces fitted to a woman's body (refit/women_pieces.hpp).
+  // Pieces fitted to a body of the other gender (refit/worn_pieces.hpp).
   kcds::runtime::appearance::refit::pieces::Natives pieces;
   pieces.image = image;
   pieces.image_size = image_size;
@@ -107,8 +107,15 @@ void install_appearance_guards(const kcds::runtime::book::Natives& natives) {
                      "05 ?? ?? ?? ?? 48 8D 54 24 38 45 33 C0 FF D0"));
   pieces.string_init = reinterpret_cast<void (*)(void*)>(natives.string_init);
   pieces.string_assign = reinterpret_cast<void* (*)(void*, const char*)>(natives.string_assign);
+  pieces.name_hiding_groups = reinterpret_cast<void (*)(void*, void*)>(resolve_unique(
+      "ClothingHidingGroupsByName",
+      "48 89 5C 24 18 48 89 74 24 20 55 48 8D 6C 24 A9 48 81 EC 90 00 00 00 48 8B 05 ?? ?? ?? ?? "
+      "48 33 C4 48 89 45 4F 48 8B F1 48 8B DA 48 8D 4D E7 E8 ?? ?? ?? ?? 48 8B CE E8"));
+  pieces.merge_features = reinterpret_cast<void (*)(void*, const void*)>(
+      resolve_unique("ClothingMergeFeatures",
+                     "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B 72 08 48 8B F9"));
   const bool refit = kcds::runtime::appearance::refit::pieces::install(pieces, log);
-  log("APPEARANCE women's refit of men's pieces %s", refit ? "installed" : "unavailable");
+  log("APPEARANCE refit of the other gender's pieces %s", refit ? "installed" : "unavailable");
   kcds::runtime::appearance::components::Natives components;
   components.set_component = resolve_unique(
       "SetCharacterComponent",

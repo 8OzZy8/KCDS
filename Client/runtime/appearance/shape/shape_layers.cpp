@@ -10,7 +10,13 @@ namespace kcds::runtime::appearance::shape {
 namespace {
 
 constexpr const char* kShapePrefix = "#kcds_shape_";
-constexpr const char* kFittedPrefixes[] = {"kcds_female_", "kcds_male_"};
+// What the names of fitted files begin with (refit/worn_pieces.cpp), the longer ones first.
+constexpr const char* kFittedPrefixes[] = {"kcds_female_cloth_",     "kcds_male_cloth_",
+                                           "kcds_female_simulated_", "kcds_male_simulated_",
+                                           "kcds_female_",           "kcds_male_"};
+// Then, on what hangs from a belt, how it swings, as eight hexadecimal digits and a line.
+constexpr const char* kSwings = "swings_";
+constexpr std::size_t kSwingsSize = 7 + 8 + 1;
 
 // Whether all a file tells is how joints swing, which no skin needs shapes for.
 bool only_swings(const ShapeFile& file) {
@@ -27,7 +33,9 @@ std::string model_name(const std::string& path) {
                  [](unsigned char letter) { return char(std::tolower(letter)); });
   for (const std::string prefix : kFittedPrefixes) {
     if (name.starts_with(prefix)) {
-      return name.substr(prefix.size());
+      name.erase(0, prefix.size());
+      return name.starts_with(kSwings) && name.size() > kSwingsSize ? name.substr(kSwingsSize)
+                                                                    : name;
     }
   }
   return name;

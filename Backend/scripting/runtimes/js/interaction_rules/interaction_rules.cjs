@@ -17,6 +17,8 @@
 //                 the game's AI is told not to react; off by default, as in the game
 //   cooking       the prompt and the use key at the game's fires; on by default
 //   smoking       the prompt and the use key at its smokehouses and drying racks; on by default
+//   womensClothing  a man puts on clothing made for women, fitted to his body; off by default, as
+//                 in the game (a woman may always wear a man's)
 //
 // The player's game gets { op: 'interactionRules', id, allowed } (the bits of
 // kcd2s/integration/interaction_rules.hpp) whenever what they are allowed changes, counting from
@@ -32,6 +34,7 @@ const BITS = Object.freeze({
   trespass: 64,
   cooking: 128,
   smoking: 256,
+  womensClothing: 512,
 });
 // The NPC conversations crashed a player's game ("Vyřešíme to spolu"): they stay off
 // whatever a resource sets. Set calls are accepted and have no effect; get and the player's

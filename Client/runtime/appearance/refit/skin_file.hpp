@@ -7,13 +7,18 @@
 //   CompiledBones (0x2000)  a 32-byte head, then one 584-byte record per joint: the joint's name
 //                           (256 bytes at + 312), its parent as an offset in records (+ 572, 0
 //                           for the root) and its bind pose in model space as a 3x4 row-major
-//                           matrix (+ 264)
+//                           matrix (+ 264) and its inverse (+ 216)
 //   DataStream (0x1016)     a 24-byte head (flags, stream type, element count, element size, two
 //                           reserved words) and the elements: type 0 positions (3 floats), type 9
 //                           the bone map (4 joint numbers u16 into the file's own joints, then 4
 //                           weights u8 out of 255)
-// A refitted piece is the same file with only its positions replaced, so it keeps every other
-// chunk byte for byte.
+// A refitted piece is the same file with its positions replaced, wherever the file keeps them:
+//   IntSkinVertices (0x2005) a 32-byte head, then 64 bytes per vertex with its position at + 12;
+//                           ExtToIntMap (0x2006, u16) gives each drawn vertex its number there
+//   cloth data (0x101A)     in the mesh a cloth is simulated with: at its end the links, 12 bytes
+//                           each (two vertex numbers u32 and the square of their distance at rest)
+// The normals and tangents of a drawn mesh turn with its surface (cut/skin_rewrite.hpp
+// placed_skin). Everything else stays byte for byte.
 #pragma once
 
 #include <array>
@@ -69,9 +74,19 @@ struct SkinFile {
 // bone map (or the other way round).
 bool read_skin(const std::vector<std::uint8_t>& bytes, SkinFile& skin);
 
-// `bytes` (the file `skin` was read from) with its positions replaced by `positions`; empty when
-// the count differs from the file's.
+// `bytes` (the file `skin` was read from) with its positions replaced by `positions`, and a
+// cloth's links as long as they are there; empty when the count differs from the file's.
 std::vector<std::uint8_t> with_positions(const std::vector<std::uint8_t>& bytes,
                                          const SkinFile& skin, const std::vector<float>& positions);
+
+// How the bind pose of a joint changes, in the model's space.
+struct JointMove {
+  std::array<float, 3> shift{};
+  // Turns the joint where it is, a 3x3 row-major matrix.
+  std::array<float, 9> turn = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+};
+
+// Moves the bind poses of the file's joints, each by its entry of `moves`.
+void move_joints(std::vector<std::uint8_t>& bytes, const std::vector<JointMove>& moves);
 
 }  // namespace kcds::runtime::appearance::refit

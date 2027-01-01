@@ -178,7 +178,7 @@ KCD2S_TEST(interaction_rules, reach_the_player_client_once_per_change) {
   KCD2S_CHECK(
       decode_interaction_rules({kInteractionRulesTag, std::uint8_t(kRefusePointing), 0}, value));
   KCD2S_CHECK(value == kRefusePointing);
-  KCD2S_CHECK(!decode_interaction_rules({kInteractionRulesTag, 0, 2}, value));
+  KCD2S_CHECK(!decode_interaction_rules({kInteractionRulesTag, 0, 4}, value));
   KCD2S_CHECK(!decode_interaction_rules({kInteractionRulesTag}, value));
   KCD2S_CHECK(!decode_interaction_rules({kInteractionRulesTag, 1, 0, 0}, value));
 }

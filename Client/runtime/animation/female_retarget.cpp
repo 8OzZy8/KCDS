@@ -398,12 +398,6 @@ bool is_weapon_slot(const std::string& name) {
   return false;
 }
 
-// The weapon slots a worn mesh is skinned to (Retarget::Slot::skinned): the scabbard's. The sword
-// in it hangs from LeftWeaponSlot, a joint it is attached to, not skinned to.
-bool is_skinned_slot(const std::string& name) {
-  return name == "LeftWeaponSheath" || name == "LeftWeaponEnd";
-}
-
 // The slots a hand holds an item in (a torch, a drawn weapon). The clips drive them in the hand's
 // frame, the male hand's: turned into her hand's own axes, her torch stood beside her open hand.
 bool is_hand_slot(const char* name) {

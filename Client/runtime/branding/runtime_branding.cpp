@@ -32,7 +32,7 @@
 #include "../animation/animation_props.hpp"
 #include "../appearance/female_skeleton.hpp"
 #include "../appearance/game_skins.hpp"
-#include "../appearance/refit/women_pieces.hpp"
+#include "../appearance/refit/worn_pieces.hpp"
 #include "../kcd1/kcd1_map.hpp"
 #include "../maps/custom_maps.hpp"
 #include "../render/release_flush_guard.hpp"

@@ -27,6 +27,7 @@ test('everything is off at first; the server and a player setting turn it on', a
     'trespass',
     'cooking',
     'smoking',
+    'womensClothing',
   ]);
   const player = report(7);
   assert.deepEqual(rules(sent, 7), [], 'nothing allowed: nothing to tell');
@@ -54,6 +55,16 @@ test('a player arriving later hears the server setting; bad arguments throw', as
   assert.throws(() => Interactions.set('npcTalk', 1), TypeError);
   assert.throws(() => player.setInteraction('npcTalk', 'yes'), TypeError);
   assert.throws(() => Interactions.get('dance'), TypeError);
+});
+
+test('men wear clothing made for women only where the server allows it', async (t) => {
+  const { host, sent, report } = serverFixture(t);
+  await host.startAll();
+  const player = report(7);
+  assert.equal(player.interactionAllowed('womensClothing'), false);
+  host.api.Interactions.set('womensClothing', true);
+  assert.equal(player.interactionAllowed('womensClothing'), true);
+  assert.deepEqual(rules(sent, 7), [512]);
 });
 
 test('the NPCs talk unless npcChatter is off: its bit tells the game to keep them quiet', async (t) => {
