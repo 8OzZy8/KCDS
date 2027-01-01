@@ -807,20 +807,24 @@ public partial class Player : Kcds.Players.Entity
     /// bones get (a tenth of their length at most in all layers together, unless setShapeLimits says
     /// otherwise; parts that go further show only in part), and how joints that swing by themselves do
     /// so (`swings`: how far, how firmly and how soon they rest, such as a woman's breasts in a loose
-    /// or a tight dress); Client/runtime/appearance/shape/shape_file.hpp has the format. The joints and
-    /// places in it are those of one body, so men and women need a file each. Such a file can also hold
-    /// the place of every vertex of a worn model (`fitted`), for clothing fitted to a body by hand: the
-    /// piece is worn that way while the layer is there, at once, and grows and is cut like any other.
-    /// Other bone lengths change only what is seen: walking speed, collision, hits and animations two
-    /// bodies share stay those of the game's own body, so keep them small. A layer that takes another
-    /// file goes smoothly from one shape to the other. Clothes that are cut already are made anew for a
-    /// layer that brings another file. The whole body waits for them, so that clothes and body change
-    /// together, and also until blades that are on their way through the clothes have stopped. Set such
-    /// a layer with all parts at 0 beforehand and its first change starts at once. A file that cannot
-    /// be used is named in the client's log and changes nothing. A server that never calls this changes
-    /// nothing on its players. Throws a TypeError for a layer's name, a file, a model, a part or a
-    /// number that is not one, and a RangeError for a ninth layer or layers that name too much
-    /// together. (Server only.)
+    /// or a tight dress), and small things of other garments worn on this one (`things`: a pouch, a
+    /// rosary or a knife, taken from the player's own game, always seen or only while the game shows
+    /// the wearer's pouch or bag; those that hang can swing as the wearer moves; they are there while
+    /// their part has any amount, so your script shows and hides them, by what the player has equipped
+    /// or by any rule of its own); Client/runtime/appearance/shape/shape_file.hpp has the format. The
+    /// joints and places in it are those of one body, so men and women need a file each. Such a file
+    /// can also hold the place of every vertex of a worn model (`fitted`), for clothing fitted to a
+    /// body by hand: the piece is worn that way while the layer is there, at once, and grows and is cut
+    /// like any other. Other bone lengths change only what is seen: walking speed, collision, hits and
+    /// animations two bodies share stay those of the game's own body, so keep them small. A layer that
+    /// takes another file goes smoothly from one shape to the other. Clothes that are cut already are
+    /// made anew for a layer that brings another file. The whole body waits for them, so that clothes
+    /// and body change together, and also until blades that are on their way through the clothes have
+    /// stopped. Set such a layer with all parts at 0 beforehand and its first change starts at once. A
+    /// file that cannot be used is named in the client's log and changes nothing. A server that never
+    /// calls this changes nothing on its players. Throws a TypeError for a layer's name, a file, a
+    /// model, a part or a number that is not one, and a RangeError for a ninth layer or layers that
+    /// name too much together. (Server only.)
     /// </summary>
     /// <param name="layer">The layer's name: up to 24 lower case letters, digits and '_'.</param>
     /// <param name="options">`{ file, parts?, models?, duration? }` or null. `file`: the path of a streamed file, 'objects/kcds/&lt;resource&gt;/&lt;name&gt;.json', up to 160 characters and a file of up to 8 MB; the layer shows once a game has read it, while a new limit of the bones' lengths (setShapeLimits) holds before that. `parts`: how much of each part of that file shows, 0 to 1, by its name, up to 8; none by default. Layers with the same file for the same models share its parts: their amounts add up, to 1 at most. `models`: the file names of the models the layer is for, such as ['coat02_m_torso.skin'], up to 16; everything on the body by default. `duration`: the seconds the change takes, 0 to 60, 2 by default.</param>
