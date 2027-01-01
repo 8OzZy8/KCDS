@@ -103,9 +103,17 @@ struct FieldSettings {
   // cut as loose as it was. It never lets a layer pass another one.
   float close = 0.015f;
   float loose = 1.0f;
+  // `close` of hose: they stay nearer to the leg, clear of the skirts drawn in over them.
+  float hose_close = 0.005f;
   // Nothing comes nearer to her than it was to him by more than this.
   float most_in = 0.04f;
 };
+
+// How a piece is worn: a hood, a collar or a helmet goes with the surface it lies on, stays over
+// other clothes and takes the size of the head in it, a shoe with the size of the foot in it. Hose
+// and the shaft of a boot go round each leg for itself, other clothes round both. A
+// glove is brought out of her hand on the side it lay on.
+enum class Worn { Clothes, Hood, Shoe, Hose, Glove };
 
 class BodyField {
  public:
@@ -151,11 +159,11 @@ class BodyField {
 
   // Takes what lay at `point` round his trunk, an arm or a leg and lies at `place` round hers in,
   // until it stands off her as far as it did off him in the size of the two and in the cut she is
-  // to have (FieldSettings::loose). Never outwards. `hold`: what it is held by. `each_leg`: it goes
-  // round each leg for itself. Round the trunk it acts from the chest down to the middle of the
+  // to have (FieldSettings::loose). Never outwards. `hold`: what it is held by. Hose and shoes go
+  // round each leg for themselves. Round the trunk it acts from the chest down to the middle of the
   // thighs, both legs being one there as they are for a skirt, and fades to the shoulders and the
   // calves; on an arm it acts from the shoulder to the wrist, on a leg from the thigh to the ankle.
-  void take_in(const std::array<float, 3>& point, const Hold& hold, bool each_leg,
+  void take_in(const std::array<float, 3>& point, const Hold& hold, Worn worn,
                std::array<float, 3>& place) const;
 
   // How far off her a skirt comes to stand at a point of his space that stood `off` him.
@@ -265,10 +273,11 @@ class BodyField {
   static constexpr std::size_t kParts = 5;
   static std::array<Outline, kParts> outlines_of(const Skin& body,
                                                  const std::vector<Joint>& joints);
-  void take_in(std::size_t part, const std::array<float, 3>& point, float share,
+  void take_in(std::size_t part, const std::array<float, 3>& point, float share, float close,
                std::array<float, 3>& place) const;
-  // What stood `off` him where the two outlines have these sizes, on her.
-  float drawn_in(float off, float his_size, float her_size) const;
+  // What stood `off` him where the two outlines have these sizes, on her, where cloth up to `close`
+  // keeps its distance.
+  float drawn_in(float off, float close, float his_size, float her_size) const;
 
   Cell cell_of(const std::array<float, 3>& point) const;
 
@@ -306,12 +315,6 @@ class BodyField {
   std::vector<std::array<float, 3>> patch_points_;
   std::vector<std::array<float, 3>> patch_moves_;
 };
-
-// How a piece is worn: a hood, a collar or a helmet goes with the surface it lies on, stays over
-// other clothes and takes the size of the head in it, a shoe with the size of the foot in it. Hose
-// and the shaft of a boot go round each leg for itself, other clothes round both. A
-// glove is brought out of her hand on the side it lay on.
-enum class Worn { Clothes, Hood, Shoe, Hose, Glove };
 
 // The piece's positions on her body at rest: `piece` read from its .skin, `carried` from carry()
 // for its joints. Vertices set aside in full in `fixed` stay put and do not guide nearby cloth.

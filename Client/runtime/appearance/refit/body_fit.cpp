@@ -1123,7 +1123,9 @@ float BodyField::Reach::share(float along) const {
   return fading(along, begins, whole) * fading(along, ends, whole_to);
 }
 
-void BodyField::take_in(const Vec3& point, const Hold& hold, bool each_leg, Vec3& place) const {
+void BodyField::take_in(const Vec3& point, const Hold& hold, Worn worn, Vec3& place) const {
+  const bool each_leg = worn == Worn::Hose || worn == Worn::Shoe;
+  const float close = worn == Worn::Hose ? settings_.hose_close : settings_.close;
   const Vec3 before = place;
   const std::array<float, 2>& arm = hold.arm;
   const std::array<float, 2> leg = each_leg ? hold.leg : std::array<float, 2>{};
@@ -1137,13 +1139,14 @@ void BodyField::take_in(const Vec3& point, const Hold& hold, bool each_leg, Vec3
     const float share = parts[part] * reaches_[part].share(his_outlines_[part].seen(point)[2]);
     if (share > 0.0f) {
       Vec3 taken = before;
-      take_in(part, point, share, taken);
+      take_in(part, point, share, close, taken);
       place = plus(place, minus(taken, before), 1.0f);
     }
   }
 }
 
-void BodyField::take_in(std::size_t part, const Vec3& point, float share, Vec3& place) const {
+void BodyField::take_in(std::size_t part, const Vec3& point, float share, float close,
+                        Vec3& place) const {
   const Outline& his = his_outlines_[part];
   const Outline& hers = her_outlines_[part];
   const Vec3 on_him = his.seen(point);
@@ -1157,7 +1160,7 @@ void BodyField::take_in(std::size_t part, const Vec3& point, float share, Vec3& 
   const float off = std::hypot(his_x, his_y) - Outline::radius(his_ring, his_x, his_y);
   const float now = std::hypot(x, y);
   const float wanted = Outline::radius(her_ring, x, y) +
-                       drawn_in(off, Outline::size(his_ring), Outline::size(her_ring));
+                       drawn_in(off, close, Outline::size(his_ring), Outline::size(her_ring));
   if (now <= wanted) {
     return;
   }
@@ -1165,9 +1168,9 @@ void BodyField::take_in(std::size_t part, const Vec3& point, float share, Vec3& 
   place = plus(plus(place, hers.ways[0], x * by), hers.ways[1], y * by);
 }
 
-float BodyField::drawn_in(float off, float his_size, float her_size) const {
-  const float over = std::max(off - settings_.close, 0.0f);
-  const float kept = std::clamp(off, 0.0f, settings_.close) + over * settings_.loose;
+float BodyField::drawn_in(float off, float close, float his_size, float her_size) const {
+  const float over = std::max(off - close, 0.0f);
+  const float kept = std::clamp(off, 0.0f, close) + over * settings_.loose;
   return std::max(kept * std::min(her_size / his_size, 1.0f), off - settings_.most_in);
 }
 
@@ -1180,8 +1183,8 @@ float BodyField::skirt_off(const Vec3& point, float off) const {
   const float along = his.seen(point)[2];
   // Her ring at the same share of the height.
   const float hers_along = along * float(hers.rings.size()) / float(his.rings.size());
-  const float wanted =
-      drawn_in(off, Outline::size(his.at(along)), Outline::size(hers.at(hers_along)));
+  const float wanted = drawn_in(off, settings_.close, Outline::size(his.at(along)),
+                                Outline::size(hers.at(hers_along)));
   return off + (wanted - off) * reaches_[kTrunk].share(along);
 }
 
@@ -1394,8 +1397,7 @@ std::vector<float> fit(const SkinFile& piece, const Carried& carried, const Body
     }
     const Vec3 on_her = plus(points[vertex], way, 1.0f);
     places[vertex] = plus(on_her, field.move_at(on_her, holds[vertex].finger), 1.0f);
-    field.take_in(points[vertex], holds[vertex], worn == Worn::Hose || worn == Worn::Shoe,
-                  places[vertex]);
+    field.take_in(points[vertex], holds[vertex], worn, places[vertex]);
     Vec3 on_neck;
     float share = 0.0f;
     const bool at_neck = field.on_her_neck(points[vertex], worn == Worn::Hood, on_neck, share);

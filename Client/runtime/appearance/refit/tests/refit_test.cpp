@@ -1322,11 +1322,15 @@ KCD2S_TEST(refit, hose_go_round_each_leg_and_a_skirt_round_both) {
   KCD2S_CHECK(field.build(his, his.joints, his, settings));
   const SkinFile hose = legs(0.08f, 0.035f);
   const std::vector<float> on_legs = fit(hose, carry(hose.joints, his.joints), field, Worn::Hose);
+  const std::vector<float> of_shoe = fit(hose, carry(hose.joints, his.joints), field, Worn::Shoe);
   // In the middle of the thigh, all round the leg.
   for (std::size_t step = 0; step < 48; ++step) {
     const std::size_t at = (60 * 48 + step) * 3;
     const float off = std::hypot(on_legs[at] + 0.13f, on_legs[at + 1]) - 0.08f;
-    KCD2S_CHECK(std::fabs(off - 0.025f) < 0.001f);
+    const float shaft = std::hypot(of_shoe[at] + 0.13f, of_shoe[at + 1]) - 0.08f;
+    // Hose 3.5 cm off the leg come nearer than a shoe's shaft does.
+    KCD2S_CHECK(std::fabs(off - 0.02f) < 0.001f);
+    KCD2S_CHECK(std::fabs(shaft - 0.025f) < 0.001f);
   }
   // Between the legs a skirt is stretched from one to the other, so in front it stands off that
   // line and is not drawn in to a hollow.
