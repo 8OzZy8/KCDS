@@ -11,15 +11,12 @@ namespace kcds::runtime::launch {
 
 enum class Store {
   Steam,    // started directly with the Steam app context (also any install no other store marks)
-  Epic,     // <root>\.egstore: started through the Epic launcher, which signs the game in
+  Epic,     // started through the Epic launcher, which signs the game in
   Gog,      // <root>\goggame-<id>.info: DRM-free, started directly
   MsStore,  // a Windows package manifest (store_package.hpp)
 };
 
 const char* store_name(Store store);
-
-// The store of the install at root (<root>\Bin\<build>\KingdomCome.exe).
-Store store_of_install(const std::filesystem::path& root);
 
 // The ids the Epic launcher starts a game by.
 struct EpicIds {
@@ -27,6 +24,13 @@ struct EpicIds {
   std::string catalog_namespace;
   std::string catalog_item;
 };
+
+// The store of the install at root (<root>\Bin\<build>\KingdomCome.exe). A caller that
+// also needs the launch ids can pass the result of its lookup to avoid scanning twice.
+Store store_of_install(const std::filesystem::path& root,
+                       const std::filesystem::path& exe_path = {});
+Store store_of_install(const std::filesystem::path& root, const std::filesystem::path& exe_path,
+                       const std::optional<EpicIds>& epic_ids);
 
 // The ids in an Epic install's .egstore\*.mancpn file or in an Epic launcher manifest
 // (%ProgramData%\Epic\EpicGamesLauncher\Data\Manifests\*.item); nullopt when one is missing.
@@ -38,10 +42,22 @@ std::string epic_install_location(std::string_view json);
 // com.epicgames.launcher://apps/<namespace>%3A<item>%3A<app>?action=launch&silent=true
 std::string epic_launch_uri(const EpicIds& ids);
 
-// The Epic ids of the install at root: its .egstore\*.mancpn, else the Epic launcher manifest
-// (under program_data, the machine's ProgramData folder) whose InstallLocation is root. nullopt
-// when neither names them.
+// Look in .egstore, legacy launcher manifests, EOSH, the V2 journal and finally the
+// launcher installation list. Empty data paths disable the corresponding sources.
+std::optional<EpicIds> find_epic_ids(const std::filesystem::path& root,
+                                     const std::filesystem::path& program_data,
+                                     const std::filesystem::path& local_app_data,
+                                     const std::filesystem::path& app_data_path = {});
 std::optional<EpicIds> find_epic_ids(const std::filesystem::path& root,
                                      const std::filesystem::path& program_data);
+
+// Use the machine's ProgramData and the current user's LocalAppData and Epic AppDataPath.
+struct EpicDataPaths {
+  std::filesystem::path program_data;
+  std::filesystem::path local_app_data;
+  std::filesystem::path app_data_path;
+};
+
+EpicDataPaths epic_data_paths();
 
 }  // namespace kcds::runtime::launch

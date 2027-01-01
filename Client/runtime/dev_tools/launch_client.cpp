@@ -87,20 +87,17 @@ int wmain(int argc, wchar_t** argv) {
     return 3;
   }
 #endif
-  const auto store = kcds::runtime::launch::store_of_install(std::filesystem::path(root));
+  const auto paths = kcds::runtime::launch::epic_data_paths();
+  const auto ids = kcds::runtime::launch::find_epic_ids(root, paths.program_data,
+                                                        paths.local_app_data, paths.app_data_path);
+  const auto store = kcds::runtime::launch::store_of_install(root, game, ids);
   printf("Game copy: %s\n", kcds::runtime::launch::store_name(store));
   // An Epic copy is started by the Epic launcher, which signs the game in.
   if (store == kcds::runtime::launch::Store::Epic) {
-    std::filesystem::path program_data = L"C:\\ProgramData";
-    PWSTR known = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramData, 0, nullptr, &known))) {
-      program_data = known;
-    }
-    CoTaskMemFree(known);
-    const auto ids =
-        kcds::runtime::launch::find_epic_ids(std::filesystem::path(root), program_data);
     if (!ids) {
-      printf("Epic Games Store copy without the Epic launcher's ids (.egstore or manifest)\n");
+      printf(
+          "Epic Games Store copy detected but no matching launch ids were found. "
+          "Verify this installation in Epic Games Launcher and retry.\n");
       return 5;
     }
     return kcds::runtime::launch::launch_epic(*ids, game, dll);
