@@ -1,0 +1,115 @@
+#include "../worn_only.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+#include "../../inventory/stock_projection.hpp"
+#include "../outfit.hpp"
+#include "kcd2s/testkit.hpp"
+
+namespace worn_only = kcds::runtime::appearance::worn_only;
+using kcd2s::integration::ItemClassId;
+
+namespace {
+
+struct Item {
+  ItemClassId item_class{};
+  bool worn = false;
+  bool worn_only = false;
+};
+
+std::vector<std::unique_ptr<Item>> bag;
+int actor = 0;
+int entity = 0;
+
+ItemClassId class_of(std::uint8_t number) {
+  ItemClassId id{};
+  id[0] = number;
+  return id;
+}
+
+void drop(const void* item) {
+  std::erase_if(bag, [&](const auto& own) { return own.get() == item; });
+}
+
+// How many pieces of a class are put on.
+std::ptrdiff_t worn(std::uint8_t number) {
+  return std::count_if(bag.begin(), bag.end(), [&](const auto& item) {
+    return item->worn && item->item_class == class_of(number);
+  });
+}
+
+void start() {
+  worn_only::reset(nullptr);
+  bag.clear();
+}
+
+}  // namespace
+
+// The game's side: the inventory of the player and what is put on.
+namespace kcds::runtime::inventory {
+
+bool holds(void* item) {
+  return std::any_of(bag.begin(), bag.end(), [&](const auto& own) { return own.get() == item; });
+}
+
+bool take_unit(void* item) {
+  drop(item);
+  return true;
+}
+
+void set_worn_only(void* item, bool worn_only_item) {
+  static_cast<Item*>(item)->worn_only = worn_only_item;
+}
+
+}  // namespace kcds::runtime::inventory
+
+namespace kcds::runtime::appearance::outfit {
+
+bool wear(void*, void* item, bool on) {
+  static_cast<Item*>(item)->worn = on;
+  return true;
+}
+
+void* create_item_in_inventory(void*, const std::array<std::uint8_t, 16>& class_id) {
+  bag.push_back(std::make_unique<Item>(Item{class_id}));
+  return bag.back().get();
+}
+
+}  // namespace kcds::runtime::appearance::outfit
+
+KCD2S_TEST(worn_only, a_piece_no_longer_wanted_goes) {
+  start();
+  worn_only::keep(&actor, &entity, {class_of(1)}, 1);
+  KCD2S_CHECK(worn(1) == 1 && bag.front()->worn_only);
+  worn_only::keep(&actor, &entity, {}, 2);
+  KCD2S_CHECK(bag.empty());
+}
+
+KCD2S_TEST(worn_only, a_piece_still_wanted_is_not_made_again) {
+  start();
+  worn_only::keep(&actor, &entity, {class_of(1)}, 1);
+  worn_only::keep(&actor, &entity, {class_of(1), class_of(2)}, 2);
+  KCD2S_CHECK(bag.size() == 2 && worn(1) == 1 && worn(2) == 1);
+}
+
+KCD2S_TEST(worn_only, a_dropped_piece_comes_back_only_with_a_new_list) {
+  start();
+  worn_only::keep(&actor, &entity, {class_of(1)}, 1);
+  drop(bag.front().get());
+  worn_only::keep(&actor, &entity, {class_of(1)}, 1);
+  KCD2S_CHECK(bag.empty());
+  worn_only::keep(&actor, &entity, {class_of(1)}, 2);
+  KCD2S_CHECK(worn(1) == 1);
+}
+
+KCD2S_TEST(worn_only, leaving_takes_the_pieces_away) {
+  start();
+  worn_only::keep(&actor, &entity, {class_of(1), class_of(2)}, 1);
+  worn_only::reset(&actor);
+  KCD2S_CHECK(bag.empty());
+}

@@ -20,23 +20,18 @@ Logger log_line = nullptr;
 std::uint64_t applied_revision = 0;
 std::vector<Piece> pieces;
 
-// Whether the local inventory still holds the item (the player may have dropped or sold it).
-bool held(void* item) {
-  void* inventory = inventory::local_player_inventory();
-  if (!inventory || !item) {
-    return false;
-  }
-  const std::vector<void*> items = inventory::items_in(inventory);
-  return std::find(items.begin(), items.end(), item) != items.end();
-}
-
+// A piece the player has dropped or sold is no longer there to take.
 void take_away(void* actor, const Piece& piece) {
-  if (!held(piece.item)) {
+  if (!inventory::holds(piece.item)) {
     return;
   }
   outfit::wear(actor, piece.item, false);
   inventory::set_worn_only(piece.item, false);
   inventory::take_unit(piece.item);
+  if (log_line) {
+    log_line("WORN %s taken off",
+             kcd2s::integration::item_class_text(piece.item_class).substr(0, 8).c_str());
+  }
 }
 
 }  // namespace
@@ -64,7 +59,7 @@ void keep(void* actor, void* entity, const std::vector<ItemClassId>& wanted,
   // New ones are made and put on once.
   for (const ItemClassId& item_class : wanted) {
     const bool have = std::any_of(pieces.begin(), pieces.end(), [&](const Piece& piece) {
-      return piece.item_class == item_class && held(piece.item);
+      return piece.item_class == item_class && inventory::holds(piece.item);
     });
     if (have) {
       continue;

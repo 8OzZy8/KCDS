@@ -156,9 +156,9 @@ NativeItem read_item(void* item) {
 // handle: no stock keeps or takes them and no scan reports them.
 std::unordered_set<std::uint64_t> worn_only;
 
-// The inventory's items in its own order, the worn-only ones left out.
-std::vector<NativeItem> read_items(void* inventory) {
-  std::vector<NativeItem> items;
+// The inventory's items in its own order, the worn-only ones too.
+std::vector<void*> all_items(void* inventory) {
+  std::vector<void*> items;
   void* container = static_cast<std::uint8_t*>(inventory) + kInventoryItems;
   void* iterator = slot<void*(__fastcall*)(void*)>(container, kMakeIterator)(container);
   if (!iterator) {
@@ -166,13 +166,22 @@ std::vector<NativeItem> read_items(void* inventory) {
   }
   while (void** entry = slot<void**(__fastcall*)(void*)>(iterator, kIteratorNext)(iterator)) {
     if (*entry) {
-      NativeItem native = read_item(*entry);
-      if (!worn_only.count(native.handle)) {
-        items.push_back(native);
-      }
+      items.push_back(*entry);
     }
   }
   slot<void(__fastcall*)(void*)>(iterator, kIteratorRelease)(iterator);
+  return items;
+}
+
+// The inventory's items in its own order, the worn-only ones left out.
+std::vector<NativeItem> read_items(void* inventory) {
+  std::vector<NativeItem> items;
+  for (void* item : all_items(inventory)) {
+    NativeItem native = read_item(item);
+    if (!worn_only.count(native.handle)) {
+      items.push_back(native);
+    }
+  }
   return items;
 }
 
@@ -875,6 +884,15 @@ std::vector<void*> items_in(void* inventory) {
     items.push_back(native.item);
   }
   return items;
+}
+
+bool holds(void* item) {
+  void* inventory = installed ? local_inventory() : nullptr;
+  if (!inventory || !item) {
+    return false;
+  }
+  const std::vector<void*> items = all_items(inventory);
+  return std::find(items.begin(), items.end(), item) != items.end();
 }
 
 std::vector<std::pair<std::uint64_t, integration::Guid>> local_item_classes() {

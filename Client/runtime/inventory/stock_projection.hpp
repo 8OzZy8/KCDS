@@ -127,8 +127,12 @@ void* inventory_of_entity(void* entity);
 // The game's own inventory of the local player; null without one.
 void* local_player_inventory();
 
-// The items an inventory holds, in its order (empty without the natives).
+// The items an inventory holds, in its order, the worn-only ones left out (empty without the
+// natives).
 std::vector<void*> items_in(void* inventory);
+
+// Whether the local player's inventory holds the item, a worn-only one too.
+bool holds(void* item);
 
 // The handle and class of every item of the local player's inventory; empty without one.
 std::vector<std::pair<std::uint64_t, kcd2s::integration::Guid>> local_item_classes();
