@@ -53,6 +53,8 @@ struct Natives {
   bool (*lies_in_world)(void* item) = nullptr;
   // Where an item lying in the world is; false when it has no entity.
   bool (*item_position)(void* item, float* position) = nullptr;
+  // Hides the entity of an item lying in the world.
+  void (*hide)(void* item) = nullptr;
   // Tells the server where the item of the local actor's carry was let go (CARRY_REPORT).
   void (*report_put_down)(const Guid& item_class, const float* position) = nullptr;
 };
@@ -100,6 +102,10 @@ bool holds(void* actor, void* item);
 // game's own carry took up): this module takes it over instead. It is reported where the carry
 // lets it go, as an item of its own, and taken away once no carry action holds it.
 void take_over(void* actor, void* item);
+
+// The ground items are about to lay a stack of the class: an item of that class the local carry
+// let go, still in the world until its action ends, is hidden, so the sack is not seen twice.
+void stack_laid(const Guid& item_class);
 
 // The replicas of this world go.
 void reset();

@@ -63,6 +63,13 @@ inline Release release_step(const RunningCarry& running, std::uint64_t item, boo
   return Release::Wait;
 }
 
+// Whether an item the local player's carry let go is hidden now: the server's stack of its class is
+// laid where it lies, and the item itself waits for its action to end. Both would show until then,
+// and the two bodies would push each other apart. One item for each stack.
+inline bool hides_for_stack(bool local, bool hidden, bool same_class) {
+  return local && !hidden && same_class;
+}
+
 // Whether a carry action holds an item (by handle) at all, in any phase.
 inline bool holds(const RunningCarry& running, std::uint64_t item) {
   return running.exists && item != 0 && running.item == item;

@@ -93,6 +93,9 @@ struct Natives {
   // it away once the carry is over.
   bool (*carry_holds)(void* item) = nullptr;
   void (*carry_take_over)(void* item) = nullptr;
+  // A new stack of a class is about to be laid (carry::stack_laid): the item the local carry put
+  // down there makes way for it.
+  void (*carry_stack_laid)(const std::array<std::uint8_t, 16>& item) = nullptr;
 };
 
 bool install(const Natives& natives, Logger logger);

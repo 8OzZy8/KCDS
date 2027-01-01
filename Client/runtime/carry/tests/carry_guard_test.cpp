@@ -2,6 +2,7 @@
 
 #include "kcd2s/testkit.hpp"
 
+using kcds::runtime::carry::hides_for_stack;
 using kcds::runtime::carry::holds;
 using kcds::runtime::carry::kPhaseCarried;
 using kcds::runtime::carry::kPhaseNew;
@@ -65,4 +66,13 @@ KCD2S_TEST(carry_guard, holds_names_the_item_of_a_live_action_in_any_phase) {
   KCD2S_CHECK(!holds(running(kPhaseCarried, 8), 7));
   KCD2S_CHECK(!holds(RunningCarry{}, 7));
   KCD2S_CHECK(!holds(running(kPhaseCarried, 0), 0));
+}
+
+KCD2S_TEST(carry_guard, a_put_down_item_makes_way_for_the_stack_laid_in_its_place) {
+  KCD2S_CHECK(hides_for_stack(true, false, true));
+  // One item for each stack, and none of another class.
+  KCD2S_CHECK(!hides_for_stack(true, true, true));
+  KCD2S_CHECK(!hides_for_stack(true, false, false));
+  // A replica's item goes with its let go carry: another player's stack does not hide it.
+  KCD2S_CHECK(!hides_for_stack(false, false, true));
 }
