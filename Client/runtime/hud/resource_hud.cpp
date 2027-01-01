@@ -14,10 +14,10 @@
 #include "../core/log.hpp"
 #include "../native_ui/native_ui.hpp"
 #include "common_events.hpp"
+#include "held_settings.hpp"
 #include "knockout_clips.hpp"
 #include "kcd2s/integration/script_channel.hpp"
 #include "parts_shown.hpp"
-#include "speaker_name.hpp"
 
 namespace kcds::runtime::hud {
 namespace {
@@ -100,9 +100,6 @@ const std::set<std::string> kElements = {
     "OpponentHealthBarContainer",
     "OpponentHealthBreakContainer",
 };
-
-// The resources' HUD part for the speaker's name before the subtitles (hud/speaker_name.hpp).
-const std::string kSpeakerNamePart = "SpeakerName";
 
 // The game sets its clips' visibility itself, so a hidden clip is hidden again every frame. The
 // visibility it had before the first hide is kept and given back on release (engine thread).
@@ -474,31 +471,23 @@ bool handle_runtime_message(const sdk::Value& message) {
   const std::string operation = kcd2s::integration::script_operation(message);
   if (operation == "hudHidden") {
     // { op, elements, shown }: the elements hidden and those drawn while the local player aims.
-    const auto names = [&message](const char* field) {
+    const auto names = [&message](const char* field, auto&& wanted) {
       std::set<std::string> elements;
       const sdk::Value* list = kcd2s::integration::script_field(message, field);
       if (list && list->tag() == sdk::Tag::Array) {
         for (const sdk::Value& value : list->as_array()) {
-          if (value.tag() == sdk::Tag::Str && kElements.count(value.as_str())) {
+          if (value.tag() == sdk::Tag::Str && wanted(value.as_str())) {
             elements.insert(value.as_str());
           }
         }
       }
       return elements;
     };
-    std::set<std::string> hide = names("elements");
-    std::set<std::string> show = names("shown");
-    // The speaker's name before the subtitles is the game's setting, not a clip.
-    bool speaker_name_hidden = false;
-    const sdk::Value* elements = kcd2s::integration::script_field(message, "elements");
-    if (elements && elements->tag() == sdk::Tag::Array) {
-      for (const sdk::Value& value : elements->as_array()) {
-        if (value.tag() == sdk::Tag::Str && value.as_str() == kSpeakerNamePart) {
-          speaker_name_hidden = true;
-        }
-      }
-    }
-    speaker_name::set_held(speaker_name_hidden);
+    const auto is_clip = [](const std::string& name) { return kElements.count(name) != 0; };
+    std::set<std::string> hide = names("elements", is_clip);
+    std::set<std::string> show = names("shown", is_clip);
+    // Parts that are the game's settings, not clips, are held by held_settings.
+    held_settings::set_hidden(names("elements", held_settings::is_setting));
     for (const std::string& element : hide) {
       show.erase(element);
     }
@@ -572,7 +561,7 @@ void pump(const void* session, const RuntimeSender& send, bool hud_ready, bool i
     }
     // A new session's runtime starts without holds, and its server shows the combat and
     // restricted-area markers until it says otherwise.
-    speaker_name::set_held(false);
+    held_settings::set_hidden({});
     std::lock_guard<std::mutex> lock(queue_mutex);
     set_held({}, {});
     combat_marker_hidden = false;
@@ -663,7 +652,7 @@ bool install(const Natives& given) {
 }
 
 void frame(bool in_world) {
-  speaker_name::frame(in_world);
+  held_settings::frame(in_world);
   if (!in_world) {
     look_parts(false);
   }

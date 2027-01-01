@@ -205,6 +205,9 @@ const ELEMENTS = new Set([
   'OpponentHealth',
   // The speaker's name before the subtitles: the game's setting, held off while hidden.
   'SpeakerName',
+  // The melee star's directions and the signs of a perfect block and a riposte: the game's combat
+  // cursor mode, held at its hardcore mode while hidden. The lock on the opponent stays.
+  'CombatDirections',
 ]);
 
 // A part that is several of the HUD's clips.
