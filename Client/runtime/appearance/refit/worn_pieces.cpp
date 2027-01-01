@@ -11,7 +11,6 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -139,7 +138,11 @@ constexpr unsigned kModPakFlags = 0x10400;
 constexpr std::size_t kMaxFileBytes = 64 * 1024 * 1024;
 
 Natives natives;
-Logger log_line = nullptr;
+void quiet(const char*, ...) {
+}
+Logger log_line = quiet;
+// Set once every class and native the copies need is found.
+bool installed = false;
 const void* clothing_vtable = nullptr;
 const void* skin_element_vtable = nullptr;
 const void* skin_count_vtable = nullptr;
@@ -268,16 +271,32 @@ const BodyField* field(Direction& direction) {
   return direction.body_field.get();
 }
 
-std::wstring refit_folder() {
+// Whether a path is a folder of its own, not a link to somewhere else.
+bool plain_folder(const std::wstring& folder) {
+  const DWORD attributes = GetFileAttributesW(folder.c_str());
+  return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+         (attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+}
+
+std::wstring made_refit_folder() {
   wchar_t temp[MAX_PATH];
   const DWORD length = GetTempPathW(MAX_PATH, temp);
   if (length == 0 || length >= MAX_PATH) {
     return {};
   }
-  std::wstring folder = std::wstring(temp) + L"kcds-characters";
+  const std::wstring characters = std::wstring(temp) + L"kcds-characters";
+  CreateDirectoryW(characters.c_str(), nullptr);
+  const std::wstring folder = characters + L"\\refit";
   CreateDirectoryW(folder.c_str(), nullptr);
-  folder += L"\\refit";
-  CreateDirectoryW(folder.c_str(), nullptr);
+  if (!plain_folder(characters) || !plain_folder(folder)) {
+    return {};
+  }
+  return folder;
+}
+
+// The folder the packs are kept in, made once; empty when there is none.
+const std::wstring& refit_folder() {
+  static const std::wstring folder = made_refit_folder();
   return folder;
 }
 
@@ -299,16 +318,125 @@ std::string utf8_of(const std::wstring& path) {
   return text;
 }
 
-// The pack kept for a fitted file.
+// What the name of every pack of this fitting starts with.
+std::wstring pack_prefix() {
+  const std::string prefix = std::string("v") + kFitVersion + "_";
+  return std::wstring(prefix.begin(), prefix.end());
+}
+
+// The pack kept for a fitted file; empty when there is no folder for it.
 std::wstring pack_of(const std::string& fitted_path) {
+  const std::wstring& folder = refit_folder();
+  if (folder.empty()) {
+    return {};
+  }
   char name[32];
   std::snprintf(name, sizeof(name), "%016llx.pak",
                 static_cast<unsigned long long>(fnv1a(fitted_path + "|" + kFitVersion)));
-  return refit_folder() + L"\\" + std::wstring(name, name + std::strlen(name));
+  return folder + L"\\" + pack_prefix() + std::wstring(name, name + std::strlen(name));
 }
 
+// Whether the pack of a fitted file is kept: a file of its own, not a folder or a link, that starts
+// as a zip archive does. A pack cut short or replaced by something else is fitted and written anew.
 bool kept(const std::string& fitted_path) {
-  return GetFileAttributesW(pack_of(fitted_path).c_str()) != INVALID_FILE_ATTRIBUTES;
+  const std::wstring pack = pack_of(fitted_path);
+  if (pack.empty()) {
+    return false;
+  }
+  HANDLE file = CreateFileW(pack.c_str(), GENERIC_READ,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                            OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (file == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  constexpr std::array<std::uint8_t, 4> kEntry = {'P', 'K', 3, 4};
+  constexpr std::array<std::uint8_t, 4> kEmpty = {'P', 'K', 5, 6};
+  std::array<std::uint8_t, 4> start{};
+  BY_HANDLE_FILE_INFORMATION info{};
+  DWORD got = 0;
+  const bool plain = GetFileInformationByHandle(file, &info) &&
+                     (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 &&
+                     (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0 &&
+                     (info.nFileSizeHigh != 0 || info.nFileSizeLow >= start.size());
+  const bool read = plain && ReadFile(file, start.data(), DWORD(start.size()), &got, nullptr) &&
+                    got == start.size();
+  CloseHandle(file);
+  return read && (start == kEntry || start == kEmpty);
+}
+
+// A part of a pack this old was left by a game that stopped while writing it (100 ns units).
+constexpr std::uint64_t kStalePart = 60ULL * 60ULL * 10000000ULL;
+
+std::uint64_t time_of(const FILETIME& time) {
+  return (std::uint64_t(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+}
+
+bool ends_with(const std::wstring& text, const std::wstring& end) {
+  return text.size() >= end.size() && text.compare(text.size() - end.size(), end.size(), end) == 0;
+}
+
+// Removes the packs of an earlier fitting, which are never mounted again, and the parts of packs
+// left unfinished. Those of this fitting stay, and so does anything that is not a file of its own.
+void prune_refit_folder() {
+  const std::wstring& folder = refit_folder();
+  if (folder.empty()) {
+    return;
+  }
+  WIN32_FIND_DATAW found{};
+  HANDLE search = FindFirstFileW((folder + L"\\*").c_str(), &found);
+  if (search == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  const std::wstring current = pack_prefix();
+  FILETIME now{};
+  GetSystemTimeAsFileTime(&now);
+  std::size_t removed = 0;
+  do {
+    if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
+        (found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+      continue;
+    }
+    const std::wstring name = found.cFileName;
+    const bool old_pack = ends_with(name, L".pak") && name.rfind(current, 0) != 0;
+    const std::uint64_t written = time_of(found.ftLastWriteTime);
+    const bool stale_part =
+        ends_with(name, L".tmp") && time_of(now) > written && time_of(now) - written > kStalePart;
+    if ((old_pack || stale_part) && DeleteFileW((folder + L"\\" + name).c_str())) {
+      ++removed;
+    }
+  } while (FindNextFileW(search, &found));
+  FindClose(search);
+  if (removed > 0) {
+    log_line("REFIT %zu packs of an earlier fitting or left unfinished removed", removed);
+  }
+}
+
+// A path of the game's files under Objects/characters/ with forward slashes, or empty when it is
+// none: a drive, a stream, a "." or ".." or an empty name on the way, or a control character would
+// put a fitted file somewhere else in the game's files.
+std::string characters_path(const std::string& path) {
+  constexpr std::size_t kLongestPath = 512;
+  std::string normal = path;
+  std::replace(normal.begin(), normal.end(), '\\', '/');
+  const std::string_view folder = kCharacters;
+  if (normal.size() > kLongestPath || normal.compare(0, folder.size(), folder) != 0) {
+    return {};
+  }
+  for (const char character : normal) {
+    if (static_cast<unsigned char>(character) < 0x20 || character == ':') {
+      return {};
+    }
+  }
+  std::size_t start = folder.size();
+  while (start <= normal.size()) {
+    const std::size_t end = std::min(normal.find('/', start), normal.size());
+    const std::string_view name = std::string_view(normal).substr(start, end - start);
+    if (name.empty() || name == "." || name == "..") {
+      return {};
+    }
+    start = end + 1;
+  }
+  return normal;
 }
 
 // The groups a dress hides are hidden on everything on the torso, and some of his pieces have
@@ -324,10 +452,62 @@ std::vector<std::uint8_t> outside_dress_groups(std::vector<std::uint8_t> bytes) 
   return cut::with_hiding_groups(bytes, groups);
 }
 
-// Writes the fitted file `fitted_path` of the game's skin `original_path` as a pack.
-bool write_fitted(Direction& direction, const std::string& original_path,
-                  const std::string& fitted_path, const FitOptions& options, bool over_her_body,
-                  SimulatedMesh& simulated) {
+// Writes the pack of a fitted file apart and moves it over the one kept, so that a pack is either
+// whole or not there, also when several game clients start together.
+bool write_pack(const std::string& fitted_path, std::vector<std::uint8_t> bytes) {
+  const std::wstring pack = pack_of(fitted_path);
+  if (pack.empty()) {
+    return false;
+  }
+  const std::vector<std::uint8_t> zip =
+      files::stored_zip_entries({{fitted_path, std::move(bytes)}});
+  const std::wstring stem = pack + L"." + std::to_wstring(GetCurrentProcessId()) + L"." +
+                            std::to_wstring(GetCurrentThreadId());
+  std::wstring part;
+  HANDLE file = INVALID_HANDLE_VALUE;
+  constexpr int kMaxAttempts = 64;
+  for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
+    part = attempt == 0 ? stem + L".tmp" : stem + L"." + std::to_wstring(attempt) + L".tmp";
+    file = CreateFileW(part.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+      break;
+    }
+    if (GetLastError() != ERROR_FILE_EXISTS) {
+      break;
+    }
+  }
+  if (file == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  bool written = true;
+  std::size_t offset = 0;
+  while (offset < zip.size()) {
+    const std::size_t left = zip.size() - offset;
+    const DWORD want = static_cast<DWORD>(std::min<std::size_t>(left, 1u << 24));
+    DWORD put = 0;
+    if (!WriteFile(file, zip.data() + offset, want, &put, nullptr) || put == 0) {
+      written = false;
+      break;
+    }
+    offset += put;
+  }
+  if (!CloseHandle(file)) {
+    written = false;
+  }
+  if (written && MoveFileExW(part.c_str(), pack.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+    return true;
+  }
+  DeleteFileW(part.c_str());
+  return written && kept(fitted_path);
+}
+
+// Fits the game's skin `original_path` as the file `fitted_path` and writes its pack, measuring its
+// simulated mesh into `simulated`. A pack kept is not written again: pieces share their simulated
+// meshes, and another piece may have mounted it already.
+bool fit_file(Direction& direction, const std::string& original_path,
+              const std::string& fitted_path, const FitOptions& options, bool over_her_body,
+              SimulatedMesh& simulated) {
   const BodyField* body = field(direction);
   std::vector<std::uint8_t> bytes;
   if (!body || !read_game_file(original_path, bytes)) {
@@ -338,14 +518,13 @@ bool write_fitted(Direction& direction, const std::string& original_path,
   if (fitted_bytes.empty()) {
     return false;
   }
+  if (kept(fitted_path)) {
+    return true;
+  }
   if (over_her_body) {
     fitted_bytes = outside_dress_groups(std::move(fitted_bytes));
   }
-  const std::vector<std::uint8_t> zip =
-      files::stored_zip_entries({{fitted_path, std::move(fitted_bytes)}});
-  std::ofstream out(pack_of(fitted_path), std::ios::binary | std::ios::trunc);
-  out.write(reinterpret_cast<const char*>(zip.data()), std::streamsize(zip.size()));
-  return bool(out);
+  return write_pack(fitted_path, std::move(fitted_bytes));
 }
 
 bool mount_fitted(const std::string& fitted_path) {
@@ -519,27 +698,39 @@ bool fit_element(Direction& direction, const std::string& file_path, const std::
   }
   names.model = fitted_name(
       direction, (simulation.empty() ? kPlain : kCloth) + swings_name(options.swings), model);
-  const std::string drawn = folder + names.model;
+  // The files read and written are the game's own under Objects/characters/, and nowhere else.
+  const std::string original = characters_path(folder + model);
+  const std::string drawn = characters_path(folder + names.model);
+  std::string original_simulation;
   std::string moved;
   if (!simulation.empty()) {
     names.simulation = fitted_name(direction, kSimulated, simulation);
-    moved = folder + names.simulation;
+    original_simulation = characters_path(folder + simulation);
+    moved = characters_path(folder + names.simulation);
   }
-  // The two meshes of a cloth are made together: the joints of the drawn one follow the other.
-  bool done = kept(drawn) && (moved.empty() || kept(moved));
+  if (original.empty() || drawn.empty() ||
+      (!simulation.empty() && (original_simulation.empty() || moved.empty()))) {
+    log_line("REFIT %s%s is no file of the game's characters (kept as made)", folder.c_str(),
+             model.c_str());
+    return false;
+  }
+  // The two meshes of a cloth are made together: the joints of the drawn one follow the other. The
+  // simulated one is measured again when only the drawn one has to be written.
+  const bool drawn_kept = kept(drawn);
+  bool done = drawn_kept && (moved.empty() || kept(moved));
   if (!done) {
     SimulatedMesh simulated;
     if (direction.made_for == kMale) {
       options.skirt_room = part == kWaist || part == kTorso ? kSkirtRoom : 0.0f;
-      options.under_armour = is_under_armour(folder + model);
+      options.under_armour = is_under_armour(original);
       options.hanging_room = kBeltRoom;
     }
     options.is_simulated = true;
-    done = moved.empty() ||
-           write_fitted(direction, folder + simulation, moved, options, false, simulated);
+    done =
+        moved.empty() || fit_file(direction, original_simulation, moved, options, false, simulated);
     options.is_simulated = false;
-    done = done && write_fitted(direction, folder + model, drawn, options,
-                                keeps_her_body(direction, part), simulated);
+    done = done && (drawn_kept || fit_file(direction, original, drawn, options,
+                                           keeps_her_body(direction, part), simulated));
   }
   if (!done || (!moved.empty() && !mount_fitted(moved)) || !mount_fitted(drawn)) {
     log_line("REFIT %s%s not fitted (kept as made)", folder.c_str(), model.c_str());
@@ -556,7 +747,8 @@ std::string group_names(const void* node) {
     return {};
   }
   const auto* group = read<const void*>(node, kNodeValue);
-  return group_names(read<const void*>(node, kNodeLeft)) + text_of(group, kGroupName) + " " +
+  const std::string name = group ? std::string(text_of(group, kGroupName)) + " " : "";
+  return group_names(read<const void*>(node, kNodeLeft)) + name +
          group_names(read<const void*>(node, kNodeRight));
 }
 
@@ -566,6 +758,9 @@ void hide_too(void* component, const char* groups) {
     return;
   }
   const auto* head = read<const void*>(component, kHidingGroups);
+  if (!head) {
+    return;
+  }
   const std::string names = group_names(read<const void*>(head, kNodeParent)) + groups;
   struct {
     const char* characters;
@@ -636,11 +831,16 @@ Fitted make_fitted(Direction& direction, void* component) {
   }
   auto* clone_begin = read<std::uint8_t*>(clone[0], kElementsBegin);
   auto* clone_end = read<std::uint8_t*>(clone[0], kElementsEnd);
+  if (clone_begin == nullptr || clone_end == nullptr || clone_end < clone_begin) {
+    log_line("REFIT %s has a copy without elements (kept as made)", file_path.c_str());
+    return result;
+  }
+  const std::size_t clone_count = static_cast<std::size_t>(clone_end - clone_begin) / 16;
   for (const Swap& swap : swaps) {
-    std::uint8_t* entry = clone_begin + swap.index * 16;
-    if (entry + 16 > clone_end) {
+    if (swap.index >= clone_count) {
       continue;
     }
+    std::uint8_t* entry = clone_begin + swap.index * 16;
     // The copy's entry held the original element; that reference is left to the original.
     std::memcpy(entry, swap.shared, sizeof(swap.shared));
   }
@@ -659,8 +859,9 @@ Fitted make_fitted(Direction& direction, void* component) {
 }  // namespace
 
 bool install(const Natives& given, Logger logger) {
+  installed = false;
   natives = given;
-  log_line = logger;
+  log_line = logger ? logger : quiet;
   if (!natives.image || !natives.allocate || !natives.string_init || !natives.string_assign) {
     return false;
   }
@@ -679,7 +880,11 @@ bool install(const Natives& given, Logger logger) {
   if (!undrawn::install(vtable_of(kBodyType), natives.merge_features, logger)) {
     log_line("REFIT the undrawn parts were not found: some of a man's piece show on a woman");
   }
-  return clothing_vtable && skin_element_vtable && skin_count_vtable;
+  installed = clothing_vtable && skin_element_vtable && skin_count_vtable;
+  if (installed) {
+    prune_refit_folder();
+  }
+  return installed;
 }
 
 void set_pak(void* game_pak, const char* root) {
@@ -688,7 +893,7 @@ void set_pak(void* game_pak, const char* root) {
 }
 
 void* const* fitted_for(std::uint8_t wearer, void* const* component) {
-  if (!clothing_vtable || !pak || !component || !component[0]) {
+  if (!installed || !pak || !component || !component[0]) {
     return nullptr;
   }
   Direction& direction = wearer == kFemale ? for_women : for_men;

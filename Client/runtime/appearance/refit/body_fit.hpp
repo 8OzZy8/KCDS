@@ -71,6 +71,13 @@ std::vector<Hold> holds_of(const SkinFile& skin);
 // Whether each joint is the head or hangs on it.
 std::vector<bool> joints_of_head(const std::vector<Joint>& joints);
 
+// From 0 at `none` to 1 at `whole`, even at both ends; a step at `whole` when the two are one.
+float fading(float at, float none, float whole);
+
+// How much of what stood off his outline is kept off hers, by their sizes: the share hers has of
+// his, at most all of it, and all of it where his has no size.
+float size_share(float his_size, float her_size);
+
 struct FieldSettings {
   // The tube around a male body normal in which her body is looked for, and how far along it.
   float tube_radius = 0.03f;

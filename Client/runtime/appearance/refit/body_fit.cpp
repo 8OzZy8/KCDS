@@ -115,6 +115,8 @@ constexpr std::size_t kNeckSides = 12;
 constexpr float kWidestNeck = 0.16f;
 constexpr float kNeckSlice = 0.0075f;
 constexpr float kNeckStep = 0.0025f;
+// A neck is looked for over at most so many steps (a metre): a longer one is no neck.
+constexpr int kMostNeckSteps = 400;
 // Below the narrowest place of a neck: how far its size counts whole, from where on it does not
 // count at all, and from where on a piece does not go with the neck any more (metres).
 constexpr float kNeckWhole = 0.06f;
@@ -133,6 +135,8 @@ constexpr float kHoodLeft = 0.13f;
 constexpr float kOutlineStep = 0.01f;
 constexpr float kOutlineSlice = 0.015f;
 constexpr int kOutlineEven = 4;
+// An outline has at most so many rings (four metres): a longer part is no part of a body.
+constexpr std::size_t kMostRings = 400;
 constexpr float kWholeTurn = 6.2831853f;
 // Clothes go with the trunk whole up to this share of the way from the chest to the shoulders.
 constexpr float kUnderArms = 0.4f;
@@ -150,12 +154,6 @@ constexpr float kHipBegins = 0.08f;
 constexpr float kHipEnds = 0.18f;
 constexpr float kAnkleBegins = 0.05f;
 constexpr float kWidestLeg = 0.16f;
-
-// From 0 at `none` to 1 at `whole`, even at both ends.
-float fading(float at, float none, float whole) {
-  const float part = std::clamp((at - none) / (whole - none), 0.0f, 1.0f);
-  return part * part * (3.0f - 2.0f * part);
-}
 
 // The place of a joint; false when there is none of that name.
 bool place_of(const std::vector<Joint>& joints, const char* name, Vec3& place) {
@@ -286,6 +284,21 @@ std::vector<bool> joints_on(const std::vector<Joint>& joints, const std::string&
 
 }  // namespace
 
+float fading(float at, float none, float whole) {
+  if (whole == none) {
+    return at >= whole ? 1.0f : 0.0f;
+  }
+  const float part = std::clamp((at - none) / (whole - none), 0.0f, 1.0f);
+  return part * part * (3.0f - 2.0f * part);
+}
+
+float size_share(float his_size, float her_size) {
+  if (!(his_size > 0.0f)) {
+    return 1.0f;
+  }
+  return std::min(her_size / his_size, 1.0f);
+}
+
 std::vector<bool> joints_of_head(const std::vector<Joint>& joints) {
   return joints_on(joints, kHead);
 }
@@ -317,6 +330,7 @@ std::vector<Hold> holds_of(const SkinFile& skin) {
   for (std::size_t vertex = 0; vertex < std::min(holds.size(), skin.influences.size()); ++vertex) {
     const Influence& influence = skin.influences[vertex];
     float heaviest = 0.0f;
+    float heaviest_foot = 0.0f;
     float total = 0.0f;
     for (std::size_t k = 0; k < influence.joints.size(); ++k) {
       const float weight = influence.weights[k];
@@ -336,6 +350,11 @@ std::vector<Hold> holds_of(const SkinFile& skin) {
       if (weight > heaviest) {
         heaviest = weight;
         holds[vertex].finger = joint.finger;
+      }
+      // The foot a vertex goes with is that of its heaviest foot joint: at the ankle the leg's
+      // joints, which name no foot, may weigh more.
+      if (joint.foot > 0.0f && weight > heaviest_foot) {
+        heaviest_foot = weight;
         holds[vertex].side = joint.side;
       }
     }
@@ -847,7 +866,14 @@ BodyField::Neck BodyField::neck_of(const Skin& body, const Skin& head,
       }
     }
   }
-  for (float height = lower->bind[11]; height < upper->bind[11]; height += kNeckStep) {
+  // Counted in whole steps, so that a long or far neck cannot keep the count from ending.
+  const float span = upper->bind[11] - lower->bind[11];
+  if (!(span > 0.0f) || span > kNeckStep * float(kMostNeckSteps)) {
+    return neck;
+  }
+  const int steps = int(std::ceil(span / kNeckStep));
+  for (int step = 0; step < steps; ++step) {
+    const float height = lower->bind[11] + kNeckStep * float(step);
     Vec3 middle = {upper->bind[3], (lower->bind[7] + upper->bind[7]) / 2, height};
     float radius = 0.0f;
     bool whole = false;
@@ -1009,7 +1035,7 @@ BodyField::Outline BodyField::Outline::of(const std::vector<Vec3>& skin, const V
                                           const Vec3& end) {
   Outline outline;
   const float whole = length(minus(end, start));
-  if (skin.empty() || whole < kOutlineStep) {
+  if (skin.empty() || !(whole >= kOutlineStep) || whole > kOutlineStep * float(kMostRings - 1)) {
     return outline;
   }
   // Along the line, to the front across it, and to the third side.
@@ -1095,7 +1121,12 @@ Vec3 BodyField::Outline::seen(const Vec3& point) const {
 }
 
 BodyField::Outline::Ring BodyField::Outline::at(float along) const {
-  const float place = std::clamp(along / kOutlineStep, 0.0f, float(rings.size() - 1));
+  if (rings.empty()) {
+    return {};
+  }
+  // A place that is no number is taken for the first ring, as it cannot be a number of one.
+  const float wanted = std::isfinite(along) ? along / kOutlineStep : 0.0f;
+  const float place = std::clamp(wanted, 0.0f, float(rings.size() - 1));
   const std::size_t under = std::size_t(place);
   const Ring& one = rings[under];
   const Ring& other = rings[std::min(under + 1, rings.size() - 1)];
@@ -1183,7 +1214,7 @@ BodyField::Cut BodyField::skirt_cut(float along) const {
 float BodyField::drawn_in(float off, const Cut& cut, float his_size, float her_size) const {
   const float over = std::max(off - cut.close, 0.0f);
   const float kept = std::clamp(off, 0.0f, cut.close) + over * cut.loose;
-  return std::max(kept * std::min(her_size / his_size, 1.0f), off - settings_.most_in);
+  return std::max(kept * size_share(his_size, her_size), off - settings_.most_in);
 }
 
 float BodyField::skirt_off(const Vec3& point, float off) const {

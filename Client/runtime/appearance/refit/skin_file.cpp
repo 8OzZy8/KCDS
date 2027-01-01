@@ -41,6 +41,9 @@ constexpr std::size_t kLinkSize = 12;
 // share of it) to be one.
 constexpr float kLinkSlack = 1e-6f;
 constexpr float kLinkShare = 1e-3f;
+// A number of a place, a normal or a bind pose beyond this, or none at all, is no part of a body,
+// metres (as cut/skin_rewrite.cpp reads them).
+constexpr float kFarthest = 100.0f;
 
 template <class T>
 T value_at(const std::vector<std::uint8_t>& bytes, std::size_t offset) {
@@ -51,6 +54,12 @@ T value_at(const std::vector<std::uint8_t>& bytes, std::size_t offset) {
 
 bool are_finite(const float* values, std::size_t count) {
   return std::all_of(values, values + count, [](float value) { return std::isfinite(value); });
+}
+
+// Finite, and near enough to be part of a body.
+bool are_usable(const float* values, std::size_t count) {
+  return std::all_of(values, values + count,
+                     [](float value) { return std::fabs(value) <= kFarthest; });
 }
 
 bool read_joints(const std::vector<std::uint8_t>& bytes, const Chunk& chunk,
@@ -65,12 +74,14 @@ bool read_joints(const std::vector<std::uint8_t>& bytes, const Chunk& chunk,
     const char* name = reinterpret_cast<const char*>(&bytes[record + kBoneName]);
     joint.name.assign(name, strnlen(name, kBoneNameSize));
     const auto parent = value_at<std::int32_t>(bytes, record + kBoneParent);
-    joint.parent = parent == 0 ? -1 : int(index) + parent;
-    if (joint.parent >= int(count) || joint.parent < -1) {
+    // Counted wide, as an offset near the end of its range would overflow an int.
+    const std::int64_t at = parent == 0 ? -1 : std::int64_t(index) + parent;
+    if (at >= std::int64_t(count) || at < -1) {
       return false;
     }
+    joint.parent = int(at);
     std::memcpy(joint.bind.data(), &bytes[record + kBoneBind], sizeof(joint.bind));
-    if (!are_finite(joint.bind.data(), joint.bind.size())) {
+    if (!are_usable(joint.bind.data(), joint.bind.size())) {
       return false;
     }
     joints.push_back(joint);
@@ -214,8 +225,8 @@ bool read_skin(const std::vector<std::uint8_t>& bytes, SkinFile& skin) {
   if (!has_joints || has_positions != has_bone_map || vertex_count != bone_map_count) {
     return false;
   }
-  if (!are_finite(skin.positions.data(), skin.positions.size()) ||
-      !are_finite(skin.normals.data(), skin.normals.size())) {
+  if (!are_usable(skin.positions.data(), skin.positions.size()) ||
+      !are_usable(skin.normals.data(), skin.normals.size())) {
     return false;
   }
   if (!skin.normals.empty() && skin.normals.size() != skin.positions.size()) {
@@ -275,6 +286,12 @@ void move_joints(std::vector<std::uint8_t>& bytes, const std::vector<JointMove>&
       const auto bind = value_at<Matrix34>(bytes, record + kBoneBind);
       const auto inverse = value_at<Matrix34>(bytes, record + kBoneInverse);
       const std::array<float, 9>& turn = moves[index].turn;
+      const std::array<float, 3>& shift = moves[index].shift;
+      // A joint whose pose or move is no number stays as it is, rather than be written as none.
+      if (!are_finite(bind.data(), bind.size()) || !are_finite(inverse.data(), inverse.size()) ||
+          !are_finite(turn.data(), turn.size()) || !are_finite(shift.data(), shift.size())) {
+        continue;
+      }
       Matrix34 moved = bind;
       Matrix34 back = inverse;
       for (std::size_t row = 0; row < 3; ++row) {
@@ -287,7 +304,7 @@ void move_joints(std::vector<std::uint8_t>& bytes, const std::vector<JointMove>&
             back[row * 4 + column] += inverse[row * 4 + k] * turn[column * 3 + k];
           }
         }
-        moved[row * 4 + 3] = bind[row * 4 + 3] + moves[index].shift[row];
+        moved[row * 4 + 3] = bind[row * 4 + 3] + shift[row];
       }
       for (std::size_t row = 0; row < 3; ++row) {
         // The inverse had the old place at its middle and gets the new one there.

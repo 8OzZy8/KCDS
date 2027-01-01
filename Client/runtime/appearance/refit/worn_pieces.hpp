@@ -17,8 +17,9 @@
 // before the name for the two meshes of a cloth, as a piece can wear one model both ways, and
 // swings_<hash>_ for what hangs from the belt, see hanging.hpp: a joint element, C_JointElement, 96
 // bytes, holds the name of the joint, how it is turned and by which axis it swings). Those
-// files are written once as small packs in %TEMP%\kcds-characters\refit (kept for the next start)
-// and mounted as the female skeleton's pack is. A copy of a woman's skirt for a man also hides the
+// files are written once as small packs in %TEMP%\kcds-characters\refit (kept for the next start,
+// each written whole or not at all; those of an earlier fitting are removed at the start) and
+// mounted as the female skeleton's pack is. A copy of a woman's skirt for a man also hides the
 // waist of the hose under it, as his own tunics do: the groups of body and clothing vertices a
 // component hides are a std::set of shared_ptr at + 40, each group with its name at + 8. The copies
 // are kept for the rest of the game; the gender the piece was made for still wears the piece

@@ -1060,10 +1060,6 @@ KCD2S_TEST(refit, a_collar_takes_the_size_of_her_neck) {
   const std::vector<float> lowered = fit(hood, carry(hood.joints, hers.joints), field, Worn::Hood);
   const std::size_t round = (lowered.size() / 3 / 48 - 1) * 48 * 3;
   const float off = std::hypot(lowered[round], lowered[round + 1] + 0.01f) - 0.05f;
-  std::printf("OFF %f\n", off);
-  for (size_t r = 0; r < lowered.size() / 3 / 48; ++r)
-    std::printf("%f %f\n", std::hypot(lowered[r * 144], lowered[r * 144 + 1] + .01f),
-                lowered[r * 144 + 2] - 1.41f);
   KCD2S_CHECK(off > 0.028f && off < 0.036f);
 
   // The collar reaches as far up her neck as it did up his, in the size of the neck, and no
@@ -1451,4 +1447,125 @@ KCD2S_TEST(refit, a_turned_joint_keeps_its_inverse) {
       KCD2S_CHECK(std::fabs(sum - (row == column ? 1.0f : 0.0f)) < 1e-5f);
     }
   }
+}
+
+KCD2S_TEST(refit, a_vertex_at_the_ankle_goes_with_the_foot_of_its_foot_joint) {
+  SkinFile skin;
+  skin.joints = {{"Hips", -1, kIdentity},
+                 {"LeftLeg", 0, kIdentity},
+                 {"LeftFoot", 1, kIdentity},
+                 {"RightLeg", 0, kIdentity},
+                 {"RightFoot", 3, kIdentity}};
+  skin.positions.assign(3 * 3, 0.0f);
+  skin.influences = {{{3, 4, 0, 0}, {0.6f, 0.4f, 0.0f, 0.0f}},
+                     {{1, 2, 0, 0}, {0.7f, 0.3f, 0.0f, 0.0f}},
+                     {{3, 2, 0, 0}, {0.6f, 0.4f, 0.0f, 0.0f}}};
+  const std::vector<Hold> holds = holds_of(skin);
+  // The right leg weighs more than the right foot, and the vertex still goes with that foot.
+  KCD2S_CHECK_EQ(holds[0].side, 1);
+  KCD2S_CHECK(std::fabs(holds[0].foot - 0.4f) < 1e-6f);
+  KCD2S_CHECK_EQ(holds[1].side, 0);
+  // The leg of the other side does not choose the foot either.
+  KCD2S_CHECK_EQ(holds[2].side, 0);
+}
+
+KCD2S_TEST(refit, a_fade_and_a_size_of_nothing_give_numbers) {
+  KCD2S_CHECK(fading(0.5f, 0.0f, 1.0f) == 0.5f);
+  KCD2S_CHECK(fading(-1.0f, 0.0f, 1.0f) == 0.0f);
+  // Where it fades over no span at all it is a step.
+  KCD2S_CHECK(fading(0.1f, 0.2f, 0.2f) == 0.0f);
+  KCD2S_CHECK(fading(0.2f, 0.2f, 0.2f) == 1.0f);
+  KCD2S_CHECK(fading(0.3f, 0.2f, 0.2f) == 1.0f);
+  KCD2S_CHECK(size_share(0.2f, 0.1f) == 0.5f);
+  KCD2S_CHECK(size_share(0.1f, 0.2f) == 1.0f);
+  // His outline of no size keeps everything rather than share by nothing.
+  KCD2S_CHECK(size_share(0.0f, 0.0f) == 1.0f);
+  KCD2S_CHECK(size_share(0.0f, 0.1f) == 1.0f);
+  KCD2S_CHECK(size_share(-0.1f, 0.1f) == 1.0f);
+}
+
+KCD2S_TEST(refit, a_skin_beyond_any_body_or_with_a_parent_out_of_reach_is_refused) {
+  SkinFile far;
+  far.joints = {{"Root", -1, kIdentity}};
+  far.positions = {0.0f, 0.0f, 150.0f};
+  far.influences = {{{0}, {1.0f}}};
+  SkinFile placed_far;
+  KCD2S_CHECK(!read_skin(skin_bytes(far), placed_far));
+  far.positions = {0.0f, 0.0f, 99.0f};
+  far.joints[0].bind[11] = -150.0f;
+  SkinFile bound_far;
+  KCD2S_CHECK(!read_skin(skin_bytes(far), bound_far));
+  far.joints[0].bind[11] = 0.0f;
+  SkinFile near;
+  KCD2S_CHECK(read_skin(skin_bytes(far), near));
+
+  // A parent as many records on as an int holds, and one as many back.
+  std::vector<std::uint8_t> bytes = small_skin();
+  const std::size_t record = 16 + 3 * 16 + 32 + 584;
+  put_u32(bytes, record + 572, 0x7FFFFFFFu);
+  SkinFile after;
+  KCD2S_CHECK(!read_skin(bytes, after));
+  put_u32(bytes, record + 572, 0x80000000u);
+  SkinFile before;
+  KCD2S_CHECK(!read_skin(bytes, before));
+}
+
+KCD2S_TEST(refit, a_joint_whose_inverse_is_no_number_is_not_moved) {
+  std::vector<std::uint8_t> bytes = small_skin();
+  const std::size_t first = 16 + 3 * 16 + 32;
+  const std::size_t second = first + 584;
+  put_f32(bytes, second + 216, std::numeric_limits<float>::quiet_NaN());
+  const std::vector<std::uint8_t> kept = bytes;
+  std::vector<JointMove> moves(2);
+  moves[0].shift = {0.1f, 0.0f, 0.0f};
+  moves[1].shift = {0.3f, 0.0f, -0.1f};
+  move_joints(bytes, moves);
+  KCD2S_CHECK(std::equal(bytes.begin() + std::ptrdiff_t(second),
+                         bytes.begin() + std::ptrdiff_t(second + 584),
+                         kept.begin() + std::ptrdiff_t(second)));
+  // The joint whose pose is whole is moved all the same.
+  float moved = 0.0f;
+  std::memcpy(&moved, &bytes[first + 264 + 3 * sizeof(float)], sizeof(moved));
+  KCD2S_CHECK(std::fabs(moved - 0.1f) < 1e-6f);
+}
+
+namespace {
+
+// The turn of the pouch of a_pouch_keeps_its_size_and_hangs_outside_her_wider_hips when its joint
+// swings by `axis`.
+std::array<float, 9> pouch_turn(const std::array<float, 3>& axis) {
+  const SkinFile his = column(0.10f);
+  BodyField field;
+  field.build(his, his.joints, column(0.13f));
+  SkinFile piece = his;
+  piece.positions.clear();
+  piece.influences.clear();
+  piece.joints.push_back({"pouch_01", 0, kIdentity});
+  piece.joints.back().bind = {0.6f, 0.8f, 0, 0.13f, 0, 0, 1, 0, -0.8f, 0.6f, 0, 0.34f};
+  for (int row = 0; row <= 10; ++row) {
+    piece.positions.insert(piece.positions.end(), {0.12f, 0.0f, 0.32f - 0.02f * float(row)});
+    piece.influences.push_back({{2, 0, 0, 0}, {1.0f, 0.0f, 0.0f, 0.0f}});
+  }
+  const Carried carried = carry(piece.joints, his.joints);
+  std::vector<float> places = fit(piece, carried, field, Worn::Clothes);
+  const auto shifts = hang(piece, carried, field, 0.02f, {{"pouch_01", axis}}, places);
+  return shifts.size() > 2 && shifts[2] ? shifts[2]->turn : std::array<float, 9>{};
+}
+
+}  // namespace
+
+KCD2S_TEST(refit, a_swing_axis_of_any_length_gives_the_same_turn) {
+  const std::array<float, 9> unit = pouch_turn({1.0f, 0.0f, 0.0f});
+  const std::array<float, 9> longer = pouch_turn({2.5f, 0.0f, 0.0f});
+  KCD2S_CHECK((unit != std::array<float, 9>{}));
+  for (std::size_t k = 0; k < unit.size(); ++k) {
+    KCD2S_CHECK(std::fabs(unit[k] - longer[k]) < 1e-5f);
+  }
+  // It is a turn: each row of it is of unit length.
+  for (std::size_t row = 0; row < 3; ++row) {
+    const float* at = &longer[row * 3];
+    KCD2S_CHECK(std::fabs(at[0] * at[0] + at[1] * at[1] + at[2] * at[2] - 1.0f) < 1e-5f);
+  }
+  // An axis of no length turns nothing.
+  KCD2S_CHECK(pouch_turn({0.0f, 0.0f, 0.0f}) == JointMove{}.turn);
 }

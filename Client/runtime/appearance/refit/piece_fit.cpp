@@ -92,11 +92,19 @@ Vec3 simulated_move_at(const float* place, const SimulatedMesh& simulated) {
   Vec3 move{};
   float whole = 0.0f;
   for (const auto& [squared, vertex] : nearest) {
+    // A place not filled by a vertex counts for nothing, and neither does one without its move.
+    if (squared == std::numeric_limits<float>::max() || vertex >= simulated.after.size()) {
+      continue;
+    }
     const float weight = 1.0f / (squared + kSame);
     for (std::size_t axis = 0; axis < 3; ++axis) {
       move[axis] += (simulated.after[vertex][axis] - simulated.before[vertex][axis]) * weight;
     }
     whole += weight;
+  }
+  // The weights of vertices far off may all be flushed to zero: the mesh then does not move here.
+  if (!(whole > 0.0f) || !std::isfinite(whole)) {
+    return {};
   }
   for (float& axis : move) {
     axis /= whole;

@@ -89,9 +89,7 @@ bool __fastcall any_gender_wear_check(void* klass, void* soul) {
 char __fastcall any_gender_add_component(void* manager, void** component, void* layer) {
   void* owner = manager ? read<void*>(manager, kManagerOwner) : nullptr;
   const std::uint8_t wearer = owner ? gender_of(owner, kOwnerGenderSlot) : std::uint8_t{0};
-  if (component) {
-    refit::undrawn::component_added(*component);
-  }
+  refit::undrawn::component_added(component);
   // A piece of the other gender: its copy fitted to this body (refit/worn_pieces.hpp), passed as a
   // shared_ptr of its own with a reference added, as the add may release what it is given.
   void* fitted[2] = {nullptr, nullptr};

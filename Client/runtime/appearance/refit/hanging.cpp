@@ -100,7 +100,16 @@ std::array<float, 9> upright(const Joint& joint, const std::vector<Swing>& swing
   for (std::size_t k = 0; k < 9; ++k) {
     axis[k / 3] += joint.bind[k / 3 * 4 + k % 3] * swing->axis[k % 3];
   }
-  const float cosine = -axis[2];
+  // The turn is made of the axis's direction alone: one of another length, or none, would give
+  // something that is no turn.
+  const float size = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+  if (!(size > 1e-6f) || !std::isfinite(size)) {
+    return JointMove{}.turn;
+  }
+  for (float& part : axis) {
+    part /= size;
+  }
+  const float cosine = std::clamp(-axis[2], -1.0f, 1.0f);
   if (cosine <= kFarthest) {
     return JointMove{}.turn;
   }
