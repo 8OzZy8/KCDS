@@ -314,9 +314,10 @@ class BodyField {
 enum class Worn { Clothes, Hood, Shoe, Hose, Glove };
 
 // The piece's positions on her body at rest: `piece` read from its .skin, `carried` from carry()
-// for its joints. Empty when the piece has no mesh.
+// for its joints. Vertices set aside in full in `fixed` stay put and do not guide nearby cloth.
+// Empty when the piece has no mesh.
 std::vector<float> fit(const SkinFile& piece, const Carried& carried, const BodyField& field,
-                       Worn worn = Worn::Clothes);
+                       Worn worn = Worn::Clothes, const std::vector<float>& fixed = {});
 
 // Brings the vertices that were moved after fit() out of her skin as it does, those with a share.
 void keep_off_skin(const SkinFile& piece, const std::vector<float>& shares, const BodyField& field,

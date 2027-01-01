@@ -35,6 +35,8 @@ struct FitOptions {
   // The same for a file that holds no skirt but what hangs over one (hanging.hpp).
   float hanging_room = 0.0f;
   std::vector<Swing> swings;
+  // Only a woman playing the male clips has her weapon slots placed by the retarget.
+  bool for_woman = true;
 };
 
 // The file `bytes` fitted; empty when it cannot be. `simulated`: the mesh that moves the piece's

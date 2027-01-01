@@ -24,9 +24,16 @@
 // The modifier runs in the game's animation jobs.
 #pragma once
 
+#include <string_view>
+
 namespace kcds::runtime::animation::female_retarget {
 
 using Logger = void (*)(const char* format, ...);
+
+// These slots carry vertices in the male rest pose. The sword attaches to its own slot.
+inline bool is_skinned_slot(std::string_view name) {
+  return name == "LeftWeaponSheath" || name == "LeftWeaponEnd";
+}
 
 // Starts listening to the characters' animation pass.
 void install(Logger logger);

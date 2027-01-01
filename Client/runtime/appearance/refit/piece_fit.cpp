@@ -7,6 +7,7 @@
 #include <optional>
 #include <utility>
 
+#include "../../animation/female_retarget.hpp"
 #include "hanging.hpp"
 
 namespace kcds::runtime::appearance::refit {
@@ -95,6 +96,38 @@ Vec3 simulated_move_at(const float* place, const SimulatedMesh& simulated) {
   return move;
 }
 
+// The retarget places the scabbard with the sword from his rest pose. Treat its joints as hers
+// even when this skin adds them, so neither the belt nor the cloth moves their binds. Fit just
+// the other influences of a strap and blend once at the end. The file keeps its original weights.
+std::vector<float> set_aside_scabbard(SkinFile& skin, Carried& carried) {
+  std::vector<bool> scabbard(skin.joints.size());
+  for (std::size_t index = 0; index < skin.joints.size(); ++index) {
+    if (animation::female_retarget::is_skinned_slot(skin.joints[index].name)) {
+      scabbard[index] = true;
+      carried.hers[index] = true;
+    }
+  }
+  if (std::find(scabbard.begin(), scabbard.end(), true) == scabbard.end()) {
+    return {};
+  }
+  std::vector<float> shares;
+  shares.reserve(skin.influences.size());
+  for (Influence& influence : skin.influences) {
+    float held = 0.0f;
+    float total = 0.0f;
+    for (std::size_t k = 0; k < influence.joints.size(); ++k) {
+      float& weight = influence.weights[k];
+      total += weight;
+      if (weight > 0.0f && scabbard[influence.joints[k]]) {
+        held += weight;
+        weight = 0.0f;
+      }
+    }
+    shares.push_back(total > 0.0f ? held / total : 0.0f);
+  }
+  return shares;
+}
+
 // How much of each vertex hangs on joints she lacks, 0 to 1: those of the cloth and of what lies on
 // it, such as a scarf, but not of what hangs from the belt (hanging.hpp).
 std::vector<float> loose_shares(const SkinFile& piece, const Carried& carried) {
@@ -170,8 +203,12 @@ std::vector<std::uint8_t> fit_piece(const std::vector<std::uint8_t>& bytes,
   if (!read_skin(bytes, skin)) {
     return {};
   }
-  const Carried carried = carry(skin.joints, her_joints);
-  std::vector<float> moved = fit(skin, carried, field, options.worn);
+  Carried carried = carry(skin.joints, her_joints);
+  std::vector<float> scabbard;
+  if (options.for_woman) {
+    scabbard = set_aside_scabbard(skin, carried);
+  }
+  std::vector<float> moved = fit(skin, carried, field, options.worn, scabbard);
   if (!options.is_simulated && !simulated.before.empty() && !moved.empty()) {
     const std::vector<float> shares = loose_shares(skin, carried);
     keep_over_simulated(skin, shares, simulated, moved);
@@ -186,6 +223,15 @@ std::vector<std::uint8_t> fit_piece(const std::vector<std::uint8_t>& bytes,
   const bool can_hang = options.worn == Worn::Clothes || options.worn == Worn::Hose;
   if (!options.is_simulated && can_hang && !moved.empty()) {
     hung = hang(skin, carried, field, options.hanging_room, options.swings, moved);
+  }
+  for (std::size_t vertex = 0; vertex < scabbard.size(); ++vertex) {
+    if (scabbard[vertex] <= 0.0f) {
+      continue;
+    }
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      const std::size_t at = vertex * 3 + axis;
+      moved[at] = std::lerp(moved[at], skin.positions[at], scabbard[vertex]);
+    }
   }
   std::vector<std::uint8_t> fitted = with_positions(bytes, skin, moved);
   if (fitted.empty()) {

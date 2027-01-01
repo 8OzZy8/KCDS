@@ -29,15 +29,14 @@ void put_f32(std::vector<std::uint8_t>& bytes, std::size_t at, float value) {
   std::memcpy(&bytes[at], &value, sizeof(value));
 }
 
-// A chunk file with two joints ("Root" and "Head" under it, Head 1.5 m up), and a mesh of two
-// vertices: one on Root, one shared half and half.
-std::vector<std::uint8_t> small_skin() {
+std::vector<std::uint8_t> skin_bytes(const SkinFile& skin) {
+  const std::size_t count = skin.influences.size();
   const std::size_t bones_at = 16 + 3 * 16;
-  const std::size_t bones_size = 32 + 2 * 584;
+  const std::size_t bones_size = 32 + skin.joints.size() * 584;
   const std::size_t positions_at = bones_at + bones_size;
-  const std::size_t positions_size = 24 + 2 * 12;
+  const std::size_t positions_size = 24 + count * 12;
   const std::size_t map_at = positions_at + positions_size;
-  const std::size_t map_size = 24 + 2 * 12;
+  const std::size_t map_size = 24 + count * 12;
   std::vector<std::uint8_t> bytes(map_at + map_size, 0);
   std::memcpy(bytes.data(), "CrCh", 4);
   put_u32(bytes, 4, 0x746);
@@ -51,32 +50,41 @@ std::vector<std::uint8_t> small_skin() {
     put_u32(bytes, 16 + index * 16 + 8, std::uint32_t(entries[index][1]));
     put_u32(bytes, 16 + index * 16 + 12, std::uint32_t(entries[index][2]));
   }
-  const char* names[2] = {"Root", "Head"};
-  for (std::size_t joint = 0; joint < 2; ++joint) {
-    const std::size_t record = bones_at + 32 + joint * 584;
-    for (std::size_t k = 0; k < 12; ++k) {
-      put_f32(bytes, record + 264 + k * 4, kIdentity[k]);
+  for (std::size_t index = 0; index < skin.joints.size(); ++index) {
+    const Joint& joint = skin.joints[index];
+    const std::size_t record = bones_at + 32 + index * 584;
+    std::memcpy(&bytes[record + 264], joint.bind.data(), sizeof(Matrix34));
+    std::memcpy(&bytes[record + 312], joint.name.data(), joint.name.size());
+    if (joint.parent >= 0) {
+      put_u32(bytes, record + 572, std::uint32_t(joint.parent - int(index)));
     }
-    if (joint == 1) {
-      put_f32(bytes, record + 264 + 11 * 4, 1.5f);
-      put_u32(bytes, record + 572, std::uint32_t(-1));
-    }
-    std::memcpy(&bytes[record + 312], names[joint], std::strlen(names[joint]));
   }
   put_u32(bytes, positions_at + 4, 0);
-  put_u32(bytes, positions_at + 8, 2);
+  put_u32(bytes, positions_at + 8, std::uint32_t(count));
   put_u32(bytes, positions_at + 12, 12);
-  const float positions[6] = {0.1f, 0.2f, 0.3f, 0.0f, 0.0f, 1.6f};
-  std::memcpy(&bytes[positions_at + 24], positions, sizeof(positions));
+  std::memcpy(&bytes[positions_at + 24], skin.positions.data(), count * 12);
   put_u32(bytes, map_at + 4, 9);
-  put_u32(bytes, map_at + 8, 2);
+  put_u32(bytes, map_at + 8, std::uint32_t(count));
   put_u32(bytes, map_at + 12, 12);
-  bytes[map_at + 24 + 8] = 255;
-  put_u16(bytes, map_at + 36, 0);
-  put_u16(bytes, map_at + 38, 1);
-  bytes[map_at + 36 + 8] = 128;
-  bytes[map_at + 36 + 9] = 127;
+  for (std::size_t vertex = 0; vertex < count; ++vertex) {
+    const std::size_t at = map_at + 24 + vertex * 12;
+    const Influence& influence = skin.influences[vertex];
+    for (std::size_t k = 0; k < influence.joints.size(); ++k) {
+      put_u16(bytes, at + k * 2, influence.joints[k]);
+      bytes[at + 8 + k] = std::uint8_t(std::lround(influence.weights[k] * 255.0f));
+    }
+  }
   return bytes;
+}
+
+// A head 1.5 m above the root. One vertex is on the root, one shared half and half.
+std::vector<std::uint8_t> small_skin() {
+  SkinFile skin;
+  skin.joints = {{"Root", -1, kIdentity}, {"Head", 0, kIdentity}};
+  skin.joints[1].bind[11] = 1.5f;
+  skin.positions = {0.1f, 0.2f, 0.3f, 0.0f, 0.0f, 1.6f};
+  skin.influences = {{{0}, {1.0f}}, {{0, 1}, {128.0f / 255.0f, 127.0f / 255.0f}}};
+  return skin_bytes(skin);
 }
 
 // A sphere of points (and its outward normals) around `centre`, all on one joint.
@@ -1078,6 +1086,167 @@ KCD2S_TEST(refit, a_sleeve_is_known_by_what_its_joints_hang_on) {
   const std::size_t first = holds.size() - 3;
   KCD2S_CHECK(holds[first].arm[0] == 1.0f && holds[first + 1].arm[0] == 1.0f);
   KCD2S_CHECK(holds[first + 2].arm[0] == 0.0f && holds[first + 2].sheath == 1.0f);
+}
+
+namespace {
+
+// The mouth and tip lie on the sword, 80 cm apart. The strap joins the scabbard to the hips.
+SkinFile scabbard() {
+  SkinFile skin;
+  skin.joints = {
+      {"Hips", -1, kIdentity}, {"LeftWeaponSheath", 0, kIdentity}, {"LeftWeaponEnd", 1, kIdentity}};
+  skin.joints[1].bind[11] = 1.0f;
+  skin.joints[2].bind[11] = 0.2f;
+  skin.positions = {0.1f, 0, 1, 0.1f, 0, 0.2f, 0.1f, 0, 0.9f, 0.1f, 0, 0.95f};
+  skin.influences = {
+      {{1}, {1.0f}}, {{2}, {1.0f}}, {{0, 1}, {128.0f / 255.0f, 127.0f / 255.0f}}, {{0}, {1.0f}}};
+  return skin;
+}
+
+// The sword points down in the male slot. The anchor carries it and both skinned joints
+// together, here at rest or turned a quarter turn about x. For a skinned joint the male bind
+// times the slot correction is the skeleton's own rest. Skinning then divides out that rest.
+float scabbard_angle(const SkinFile& fitted, const std::vector<Joint>& rest, bool turned) {
+  std::vector<Joint> posed = rest;
+  for (std::size_t index : {1, 2}) {
+    Joint& joint = posed[index];
+    if (turned) {
+      for (std::size_t k = 0; k < 4; ++k) {
+        const float y = joint.bind[4 + k];
+        joint.bind[4 + k] = -joint.bind[8 + k];
+        joint.bind[8 + k] = y;
+      }
+    }
+    joint.bind[7] += rest[0].bind[7];
+  }
+  const Carried palette = carry(rest, posed);
+  const auto point = [&](std::size_t vertex) {
+    const Matrix34& move = palette.moves[fitted.influences[vertex].joints[0]];
+    const float* p = &fitted.positions[vertex * 3];
+    std::array<float, 3> place{};
+    for (std::size_t row = 0; row < 3; ++row) {
+      const float* m = &move[row * 4];
+      place[row] = m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3];
+    }
+    return place;
+  };
+  const auto mouth = point(0);
+  const auto tip = point(1);
+  const float x = tip[0] - mouth[0];
+  const float y = tip[1] - mouth[1];
+  const float z = tip[2] - mouth[2];
+  // The attached sword's axis goes from -z to +y.
+  const float along = turned ? y : -z;
+  const float across = std::hypot(x, turned ? z : y);
+  return std::atan2(across, along) * 180.0f / 3.14159265f;
+}
+
+}  // namespace
+
+KCD2S_TEST(refit, the_scabbard_follows_the_sword_at_rest_and_on_a_turned_anchor) {
+  const SkinFile piece = scabbard();
+  std::vector<Joint> hers = piece.joints;
+  hers[0].bind[7] = 0.1f;
+  // Her two rest frames tilt 36.87 degrees about y around the mouth joint.
+  hers[1].bind = {0.8f, 0, 0.6f, 0, 0, 1, 0, 0, -0.6f, 0, 0.8f, 1};
+  hers[2].bind = hers[1].bind;
+  hers[2].bind[3] = -0.48f;
+  hers[2].bind[11] = 0.36f;
+  SkinFile as_cloth = piece;
+  as_cloth.positions = fit(piece, carry(piece.joints, hers), {});
+  SimulatedMesh simulated;
+  SkinFile fitted;
+  KCD2S_CHECK(read_skin(fit_piece(skin_bytes(piece), hers, {}, {}, simulated), fitted));
+  for (bool turned : {false, true}) {
+    KCD2S_CHECK(scabbard_angle(piece, hers, turned) < 0.001f);
+    KCD2S_CHECK(std::fabs(scabbard_angle(as_cloth, hers, turned) - 36.8699f) < 0.001f);
+    KCD2S_CHECK(scabbard_angle(fitted, hers, turned) < 0.001f);
+  }
+  KCD2S_CHECK(
+      std::equal(piece.positions.begin(), piece.positions.begin() + 6, fitted.positions.begin()));
+}
+
+KCD2S_TEST(refit, a_scabbard_strap_takes_the_hips_move_once) {
+  const SkinFile piece = scabbard();
+  std::vector<Joint> hers = piece.joints;
+  hers[0].bind[7] = 0.1f;
+  hers[1].bind[3] = 0.2f;
+  SimulatedMesh simulated;
+  SkinFile fitted;
+  KCD2S_CHECK(read_skin(fit_piece(skin_bytes(piece), hers, {}, {}, simulated), fitted));
+  KCD2S_CHECK(fitted.positions[6] == piece.positions[6]);
+  KCD2S_CHECK(std::fabs(fitted.positions[7] - 0.1f * 128.0f / 255.0f) < 1e-6f);
+  KCD2S_CHECK(fitted.positions[10] == 0.1f);
+  KCD2S_CHECK(fitted.influences[2].weights == piece.influences[2].weights);
+}
+
+KCD2S_TEST(refit, a_scabbard_extending_the_skeleton_keeps_its_binds_and_vertices) {
+  const SkinFile piece = scabbard();
+  const SkinFile body = column(0.10f);
+  BodyField field;
+  KCD2S_CHECK(field.build(body, body.joints, column(0.13f)));
+  FitOptions options;
+  options.swings = {{"LeftWeaponSheath", {0.6f, 0, -0.8f}}};
+  SimulatedMesh simulated;
+  SkinFile fitted;
+  KCD2S_CHECK(
+      read_skin(fit_piece(skin_bytes(piece), body.joints, field, options, simulated), fitted));
+  KCD2S_CHECK(fitted.joints[1].bind == piece.joints[1].bind);
+  KCD2S_CHECK(fitted.joints[2].bind == piece.joints[2].bind);
+  KCD2S_CHECK(
+      std::equal(piece.positions.begin(), piece.positions.begin() + 6, fitted.positions.begin()));
+  KCD2S_CHECK(fitted.positions[9] > piece.positions[9]);
+  // A second skin can supply a different rest for the end. The same rest must be used for
+  // the slot correction and for skinning, whichever skin supplied it.
+  std::vector<Joint> other = fitted.joints;
+  other[2].bind = {0, -1, 0, 0.05f, 1, 0, 0, 0, 0, 0, 1, 0.2f};
+  for (bool turned : {false, true}) {
+    KCD2S_CHECK(scabbard_angle(fitted, fitted.joints, turned) < 0.001f);
+    KCD2S_CHECK(scabbard_angle(fitted, other, turned) < 0.001f);
+  }
+}
+
+KCD2S_TEST(refit, the_scabbard_does_not_pin_loose_cloth_beside_it) {
+  const SkinFile his = sphere(0.20f, 12, 24);
+  SkinFile hers = his;
+  hers.joints[0].bind[7] = 0.04f;
+  for (std::size_t at = 1; at < hers.positions.size(); at += 3) {
+    hers.positions[at] += 0.04f;
+  }
+  BodyField field;
+  KCD2S_CHECK(field.build(his, hers.joints, hers));
+  SkinFile piece = scabbard();
+  piece.joints[0].name = "Root";
+  piece.joints[2] = {"vcloth_joint_0", 0, kIdentity};
+  piece.positions = {0.1f, 0, 1, 0.1f, 0, 1};
+  piece.influences.resize(2);
+  SimulatedMesh simulated;
+  SkinFile fitted;
+  KCD2S_CHECK(read_skin(fit_piece(skin_bytes(piece), hers.joints, field, {}, simulated), fitted));
+  KCD2S_CHECK(fitted.joints[1].bind == piece.joints[1].bind);
+  KCD2S_CHECK(fitted.positions[1] == 0.0f);
+  KCD2S_CHECK(std::fabs(fitted.positions[4] - 0.04f) < 1e-5f);
+}
+
+KCD2S_TEST(refit, a_scabbard_on_a_man_and_other_slots_still_follow_the_wearer) {
+  const auto check_fit = [&](const SkinFile& piece, bool for_woman) {
+    std::vector<Joint> wearer = piece.joints;
+    wearer[1].bind[7] = 0.1f;
+    wearer[2].bind[7] = 0.2f;
+    FitOptions options;
+    options.for_woman = for_woman;
+    SimulatedMesh simulated;
+    SkinFile fitted;
+    KCD2S_CHECK(read_skin(fit_piece(skin_bytes(piece), wearer, {}, options, simulated), fitted));
+    KCD2S_CHECK(fitted.positions[1] == 0.1f);
+    KCD2S_CHECK(fitted.positions[4] == 0.2f);
+  };
+  SkinFile piece = scabbard();
+  check_fit(piece, false);
+  piece.joints[1].name = "RightWeaponSheath";
+  piece.joints[2].name = "BackSlot_bow";
+  check_fit(piece, true);
+  KCD2S_CHECK(holds_of(piece)[0].sheath == 1.0f);
 }
 
 KCD2S_TEST(refit, a_loose_coat_is_drawn_in_at_the_hips_and_stays_wide_at_the_hem) {

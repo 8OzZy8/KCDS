@@ -229,7 +229,7 @@ constexpr const char* kHands[] = {"LeftHand", "RightHand"};
 constexpr const char* kShoulders[] = {"LeftArm", "RightArm"};
 constexpr const char* kHips[] = {"LeftUpLeg", "RightUpLeg"};
 constexpr const char* kKnee = "LeftLeg";
-// A scabbard hangs on this joint, and the sword in it too, so it does not go with the clothes.
+// Leave the scabbard out when taking in the waist of a piece.
 constexpr const char* kSheath = "WeaponSheath";
 constexpr const char* kFeet[] = {"LeftFoot", "RightFoot"};
 constexpr const char* kToes[] = {"LeftToeBase", "RightToeBase"};
@@ -1239,7 +1239,8 @@ namespace {
 // beside it goes, corrected by how the vertices of the piece near it differ from that, so the two
 // join.
 std::vector<Vec3> carried_moves(const std::vector<Vec3>& points, const SkinFile& piece,
-                                const Carried& carried, const BodyField& field) {
+                                const Carried& carried, const BodyField& field,
+                                const std::vector<float>& fixed) {
   std::vector<Vec3> moves(points.size());
   std::vector<float> shares(points.size(), 1.0f);
   std::vector<Vec3> held_points;
@@ -1270,7 +1271,7 @@ std::vector<Vec3> carried_moves(const std::vector<Vec3>& points, const SkinFile&
   }
   float distance = 0.0f;
   for (std::size_t vertex = 0; vertex < points.size(); ++vertex) {
-    if (shares[vertex] >= 1.0f) {
+    if (shares[vertex] >= 1.0f && (fixed.empty() || fixed[vertex] < 1.0f)) {
       held_points.push_back(points[vertex]);
       held_differences.push_back(
           minus(moves[vertex], field.surface_move_at(points[vertex], distance)));
@@ -1366,19 +1367,23 @@ void bring_off_head(const Vec3& point, const BodyField& field, Vec3& place) {
 }  // namespace
 
 std::vector<float> fit(const SkinFile& piece, const Carried& carried, const BodyField& field,
-                       Worn worn) {
+                       Worn worn, const std::vector<float>& fixed) {
   const std::size_t count = piece.positions.size() / 3;
-  if (count == 0 || piece.influences.size() != count) {
+  if (count == 0 || piece.influences.size() != count || (!fixed.empty() && fixed.size() != count)) {
     return {};
   }
   std::vector<Vec3> points(count);
   for (std::size_t vertex = 0; vertex < count; ++vertex) {
     std::copy_n(&piece.positions[vertex * 3], 3, points[vertex].begin());
   }
-  std::vector<Vec3> places = carried_moves(points, piece, carried, field);
+  std::vector<Vec3> places = carried_moves(points, piece, carried, field, fixed);
   const FieldSettings& settings = field.settings();
   const std::vector<Hold> holds = holds_of(piece);
   for (std::size_t vertex = 0; vertex < count; ++vertex) {
+    if (!fixed.empty() && fixed[vertex] >= 1.0f) {
+      places[vertex] = points[vertex];
+      continue;
+    }
     Vec3 way = places[vertex];
     if (worn == Worn::Hood) {
       float distance = 0.0f;
