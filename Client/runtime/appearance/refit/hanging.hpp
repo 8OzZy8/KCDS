@@ -24,8 +24,8 @@
 
 namespace kcds::runtime::appearance::refit {
 
-// Whether the simulation of the piece's cloth moves the joint, its root too (piece_fit.hpp).
-bool is_cloth(const Joint& joint);
+// Whether each joint holds such a thing or a part of it.
+std::vector<bool> joints_of_belt(const std::vector<Joint>& joints, const Carried& carried);
 
 // A joint and the axis its weight turns to the vertical, in the joint's own space.
 struct Swing {

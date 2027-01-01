@@ -547,10 +547,6 @@ KCD2S_TEST(refit, a_skirt_is_drawn_wider_from_its_top_down) {
   KCD2S_CHECK(std::fabs(skin.positions[0] - 0.1f - 0.02f / std::sqrt(5.0f)) < 1e-4f);
   KCD2S_CHECK(skin.positions[2] == 0.3f);
   KCD2S_CHECK(std::fabs(skin.positions[3]) < 1e-6f && std::fabs(skin.positions[4]) < 1e-6f);
-  // A scarf on a joint of its own is no cloth of the skirt.
-  std::memcpy(&bytes[bones + 584 + 312], "scarf_01", 8);
-  KCD2S_CHECK(read_skin(fit_piece(bytes, his.joints, field, options, simulated), skin));
-  KCD2S_CHECK(std::fabs(skin.positions[0] - 0.1f) < 1e-4f);
 }
 
 KCD2S_TEST(refit, a_pouch_keeps_its_size_and_hangs_outside_her_wider_hips) {
@@ -583,6 +579,8 @@ KCD2S_TEST(refit, a_pouch_keeps_its_size_and_hangs_outside_her_wider_hips) {
   const std::vector<Swing> swings = {{"Pouch_01", {1.0f, 0.0f, 0.0f}}};
   const auto shifts = hang(piece, carried, field, 0.02f, swings, places);
   KCD2S_CHECK(!shifts[0] && !shifts[1] && shifts[2] && shifts[3]);
+  KCD2S_CHECK(joints_of_belt(piece.joints, carried) ==
+              (std::vector<bool>{false, false, true, true}));
   KCD2S_CHECK(std::equal(loop.begin(), loop.end(), places.end() - 3));
   for (std::size_t row = 0; row <= 10; ++row) {
     const float* inner = &places[(row * 6 + 2) * 3];

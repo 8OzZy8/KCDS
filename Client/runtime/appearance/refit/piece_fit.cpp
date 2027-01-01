@@ -95,8 +95,10 @@ Vec3 simulated_move_at(const float* place, const SimulatedMesh& simulated) {
   return move;
 }
 
-// How much of each vertex hangs on joints of the cloth, 0 to 1.
-std::vector<float> loose_shares(const SkinFile& piece) {
+// How much of each vertex hangs on joints she lacks, 0 to 1: those of the cloth and of what lies on
+// it, such as a scarf, but not of what hangs from the belt (hanging.hpp).
+std::vector<float> loose_shares(const SkinFile& piece, const Carried& carried) {
+  const std::vector<bool> on_belt = joints_of_belt(piece.joints, carried);
   std::vector<float> shares;
   for (const Influence& influence : piece.influences) {
     float loose = 0.0f;
@@ -105,7 +107,7 @@ std::vector<float> loose_shares(const SkinFile& piece) {
       const std::size_t joint = influence.joints[k];
       if (joint < piece.joints.size()) {
         whole += influence.weights[k];
-        loose += is_cloth(piece.joints[joint]) ? influence.weights[k] : 0.0f;
+        loose += !carried.hers[joint] && !on_belt[joint] ? influence.weights[k] : 0.0f;
       }
     }
     shares.push_back(whole > 0.0f ? loose / whole : 0.0f);
@@ -171,7 +173,7 @@ std::vector<std::uint8_t> fit_piece(const std::vector<std::uint8_t>& bytes,
   const Carried carried = carry(skin.joints, her_joints);
   std::vector<float> moved = fit(skin, carried, field, options.worn);
   if (!options.is_simulated && !simulated.before.empty() && !moved.empty()) {
-    const std::vector<float> shares = loose_shares(skin);
+    const std::vector<float> shares = loose_shares(skin, carried);
     keep_over_simulated(skin, shares, simulated, moved);
     if (options.skirt_room > 0.0f) {
       widen(shares, options.skirt_room, moved);

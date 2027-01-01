@@ -1304,11 +1304,11 @@ float least_off(float off, float hand, const FieldSettings& settings) {
 
 // A vertex that lies too near to her skin or inside it is brought out along the skin's normal; the
 // deeper it lay inside him, past `sunk`, the less, down to nothing (the inside of a thick piece).
-// It comes out on the side it lay on: in a thin hand or arm the skin of the other side can be the
+// A glove comes out on the side it lay on: in a thin hand the skin of the other side can be the
 // nearer one, and vertices side by side would part. All that depends on nothing but its place, so
 // vertices two pieces share stay together. What is worn over other clothes keeps a little farther
 // off her than it lay off him, or they would come through it.
-void bring_out(const Vec3& point, const Hold& hold, const BodyField& field, bool over_clothes,
+void bring_out(const Vec3& point, const Hold& hold, const BodyField& field, Worn worn,
                Vec3& place) {
   const FieldSettings& settings = field.settings();
   float off = 0.0f;
@@ -1317,7 +1317,7 @@ void bring_out(const Vec3& point, const Hold& hold, const BodyField& field, bool
     return;
   }
   float wanted = least_off(off, hold.hand, settings);
-  if (over_clothes) {
+  if (worn == Worn::Hood) {
     wanted = std::max(wanted, std::min(off, settings.over) + settings.apart);
   }
   const float whole = std::clamp(2.0f + off / settings.sunk, 0.0f, 1.0f);
@@ -1328,7 +1328,8 @@ void bring_out(const Vec3& point, const Hold& hold, const BodyField& field, bool
     if (!field.off_her(out, hold.finger, off, normal) || off >= wanted) {
       break;
     }
-    const float same_side = std::clamp(2.0f * dot(normal, on_him), 0.0f, 1.0f);
+    const float same_side =
+        worn == Worn::Glove ? std::clamp(2.0f * dot(normal, on_him), 0.0f, 1.0f) : 1.0f;
     const float push = std::min(wanted - off, left) * same_side;
     out = plus(out, normal, push);
     left -= push;
@@ -1391,7 +1392,7 @@ std::vector<float> fit(const SkinFile& piece, const Carried& carried, const Body
     if (at_neck) {
       places[vertex] = plus(places[vertex], minus(on_neck, places[vertex]), share);
     }
-    bring_out(points[vertex], holds[vertex], field, worn == Worn::Hood, places[vertex]);
+    bring_out(points[vertex], holds[vertex], field, worn, places[vertex]);
     if (at_neck) {
       // From the chin down the neck is of the head's skin.
       bring_off_head(points[vertex], field, places[vertex]);
@@ -1427,7 +1428,7 @@ void keep_off_skin(const SkinFile& piece, const std::vector<float>& shares, cons
     Vec3 place;
     std::copy_n(&piece.positions[vertex * 3], 3, point.begin());
     std::copy_n(&places[vertex * 3], 3, place.begin());
-    bring_out(point, holds[vertex], field, false, place);
+    bring_out(point, holds[vertex], field, Worn::Clothes, place);
     std::copy(place.begin(), place.end(), places.begin() + std::ptrdiff_t(vertex * 3));
   }
 }

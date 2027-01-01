@@ -89,13 +89,14 @@ constexpr std::size_t kCountSize = 24;
 // and collars), waist, belt, face (spectacles and wreaths) (equipment_part.xml).
 constexpr std::uint32_t kHead = 1;
 constexpr std::uint32_t kTorso = 2;
+constexpr std::uint32_t kHands = 4;
 constexpr std::uint32_t kLegs = 5;
 constexpr std::uint32_t kFeet = 6;
 constexpr std::uint32_t kNeck = 10;
 constexpr std::uint32_t kWaist = 11;
 constexpr std::uint32_t kFace = 22;
-constexpr std::uint32_t kBodyParts[] = {kHead, kTorso, 3,      4,  kLegs,
-                                        kFeet, kNeck,  kWaist, 12, kFace};
+constexpr std::uint32_t kBodyParts[] = {kHead, kTorso, 3,      kHands, kLegs,
+                                        kFeet, kNeck,  kWaist, 12,     kFace};
 
 // The shape that keeps cloth off a thigh reaches 1 cm less far beyond her hose than beyond his, so
 // the skirts made for him are drawn that much wider on her.
@@ -106,7 +107,7 @@ constexpr float kBeltRoom = 0.015f;
 // How much of the looseness of his clothes is left on her. Men's coats of the game stand 33 cm off
 // the hips and 19 cm off the waist all round, women's dresses 11 and 8; with this a coat lies
 // between the two.
-constexpr float kLoose = 0.45f;
+constexpr float kLoose = 0.25f;
 
 // How far above its animated place simulated cloth may get before the game pulls it back (metres;
 // MaxAnimDistance, 100 on most pieces). His skeleton holds a skirt off at the hips too, hers only
@@ -122,7 +123,7 @@ constexpr char kFemaleHead[] = "Objects/characters/humans/female/head/f_head_000
 constexpr char kMaleSkeleton[] = "Objects/characters/humans/male/skeleton/male.chr";
 constexpr char kFemaleSkeleton[] = "Objects/characters/humans/female/skeleton/female.chr";
 // A new fitting gives the cached files a new name.
-constexpr char kFitVersion[] = "32";
+constexpr char kFitVersion[] = "33";
 
 // ICryPak by byte offset in its vtable: FOpen, FReadRaw, FGetSize, FClose, OpenPacks.
 constexpr std::size_t kPakOpen = 288;
@@ -495,6 +496,8 @@ bool fit_element(Direction& direction, const std::string& file_path, const std::
     options.worn = Worn::Hood;
   } else if (part == kFeet) {
     options.worn = Worn::Shoe;
+  } else if (part == kHands) {
+    options.worn = Worn::Glove;
   } else {
     options.worn = part == kLegs ? Worn::Hose : Worn::Clothes;
     options.swings = swings;

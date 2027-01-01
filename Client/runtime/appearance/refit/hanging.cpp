@@ -13,6 +13,7 @@ using Vec3 = std::array<float, 3>;
 
 // The joints a belt is held by.
 constexpr const char* kHolders[] = {"Hips", "Spine", "Spine1", "Spine2"};
+// The joints of simulated cloth, its root too: the simulation moves them (piece_fit.hpp).
 constexpr const char* kClothJoint = "vcloth_";
 // A vertex is of the thing itself, not of a loop that joins it to the belt, from this share on.
 constexpr float kItself = 0.9f;
@@ -67,7 +68,7 @@ std::vector<std::optional<std::size_t>> things_of(const std::vector<Joint>& join
   for (std::size_t index = 0; index < joints.size(); ++index) {
     const int parent = joints[index].parent;
     if (carried.hers[index] || parent < 0 || std::size_t(parent) >= index ||
-        is_cloth(joints[index])) {
+        joints[index].name.starts_with(kClothJoint)) {
       continue;
     }
     const std::string& holder = joints[std::size_t(parent)].name;
@@ -214,8 +215,12 @@ void keep_out(const std::vector<Vec3>& points, const BodyField& field, Way& way)
 
 }  // namespace
 
-bool is_cloth(const Joint& joint) {
-  return joint.name.starts_with(kClothJoint);
+std::vector<bool> joints_of_belt(const std::vector<Joint>& joints, const Carried& carried) {
+  std::vector<bool> all;
+  for (const std::optional<std::size_t>& thing : things_of(joints, carried)) {
+    all.push_back(thing.has_value());
+  }
+  return all;
 }
 
 std::optional<Vec3> turned_axis(const Vec3& axis, const std::array<float, 4>& rotation) {

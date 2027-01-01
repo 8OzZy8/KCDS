@@ -309,8 +309,9 @@ class BodyField {
 
 // How a piece is worn: a hood, a collar or a helmet goes with the surface it lies on, stays over
 // other clothes and takes the size of the head in it, a shoe with the size of the foot in it. Hose
-// and the shaft of a boot go round each leg for itself, other clothes round both.
-enum class Worn { Clothes, Hood, Shoe, Hose };
+// and the shaft of a boot go round each leg for itself, other clothes round both. A
+// glove is brought out of her hand on the side it lay on.
+enum class Worn { Clothes, Hood, Shoe, Hose, Glove };
 
 // The piece's positions on her body at rest: `piece` read from its .skin, `carried` from carry()
 // for its joints. Empty when the piece has no mesh.
