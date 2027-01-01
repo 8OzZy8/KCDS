@@ -47,6 +47,7 @@ std::vector<void*> hidden;
 // The view switch, and whether this module turned the FirstPersonView group off with it.
 using ViewSwitch = void(__fastcall*)(void* actor, bool first_person, std::uint8_t detail);
 ViewSwitch view_switch = nullptr;
+bool installed = false;
 FirstPersonGroup group;
 
 template <class Fn>
@@ -138,10 +139,12 @@ void set_first_person_group(void* actor, bool on) {
 // The game calls the switch again for whatever is put on in first person, a visor that closes too,
 // and would hide it with the head. While this module keeps the group off, it stays off.
 void __fastcall guarded_view_switch(void* actor, bool first_person, std::uint8_t detail) {
-  auto* bytes = static_cast<std::uint8_t*>(actor);
-  if (first_person && bytes[kActorFirstPerson] != 0 && group.is_off(actor)) {
-    bytes[kActorViewDetail] = detail;
-    return;
+  if (first_person && group.is_off(actor)) {
+    auto* bytes = static_cast<std::uint8_t*>(actor);
+    if (bytes[kActorFirstPerson] != 0) {
+      bytes[kActorViewDetail] = detail;
+      return;
+    }
   }
   view_switch(actor, first_person, detail);
 }
@@ -152,13 +155,28 @@ bool install(void* found) {
   if (!found) {
     return false;
   }
-  if (MH_CreateHook(found, reinterpret_cast<void*>(guarded_view_switch),
-                    reinterpret_cast<void**>(&view_switch)) == MH_OK &&
-      MH_EnableHook(found) == MH_OK) {
+  if (installed) {
     return true;
   }
-  view_switch = reinterpret_cast<ViewSwitch>(found);
-  return false;
+  ViewSwitch original = nullptr;
+  if (MH_CreateHook(found, reinterpret_cast<void*>(guarded_view_switch),
+                    reinterpret_cast<void**>(&original)) != MH_OK) {
+    view_switch = reinterpret_cast<ViewSwitch>(found);
+    return false;
+  }
+  view_switch = original;
+  if (MH_EnableHook(found) != MH_OK) {
+    MH_RemoveHook(found);
+    view_switch = reinterpret_cast<ViewSwitch>(found);
+    return false;
+  }
+  installed = true;
+  return true;
+}
+
+void reset() {
+  hidden.clear();
+  group.reset();
 }
 
 void keep(void* actor, void* entity, const float* camera, bool animating, Logger log) {

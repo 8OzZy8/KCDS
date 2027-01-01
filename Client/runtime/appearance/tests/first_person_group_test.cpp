@@ -106,3 +106,16 @@ KCD2S_TEST(first_person_group, starts_over_for_another_actor) {
   KCD2S_CHECK(waits(group, &second_actor, old_parts, false));
   KCD2S_CHECK(group.next(&second_actor, old_parts, true, false) == GroupTurn::Off);
 }
+
+KCD2S_TEST(first_person_group, reset_clears_off_state_and_settle_history) {
+  FirstPersonGroup group;
+  KCD2S_CHECK(!group.is_off(nullptr));
+  KCD2S_CHECK(waits(group, &first_actor, old_parts, false));
+  KCD2S_CHECK(group.next(&first_actor, old_parts, true, false) == GroupTurn::Off);
+  KCD2S_CHECK(group.is_off(&first_actor));
+  group.reset();
+  KCD2S_CHECK(!group.is_off(&first_actor));
+  KCD2S_CHECK(!group.is_off(nullptr));
+  KCD2S_CHECK(waits(group, &first_actor, old_parts, false));
+  KCD2S_CHECK(group.next(&first_actor, old_parts, true, false) == GroupTurn::Off);
+}

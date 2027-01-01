@@ -39,6 +39,9 @@ using Logger = void (*)(const char* format, ...);
 // under a free camera.
 bool install(void* view_switch);
 
+// Forgets the actor and head parts remembered from the previous world.
+void reset();
+
 // Every frame in a world: the local actor, its entity, the view camera (a 3x4 world matrix, null
 // when unknown) and whether a script animation runs under the player's own camera. What it hid
 // and the body no longer has (rebuilt with another look, another world) is forgotten.
