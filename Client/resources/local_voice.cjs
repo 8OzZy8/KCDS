@@ -1,14 +1,66 @@
 'use strict';
 
 // The client-only LocalVoice global: this player's voice chat. The game client sends what it knows
-// ({ op: 'voiceState', enabled, tier, muted, deaf, transmitting, hasMicrophone }) when it changes; the
-// calls go down as voiceSettings, voiceTierAsk and voiceZones. Zones are checked here, so a bad file
-// leaves voice working without effects and tells the script why.
+// ({ op: 'voiceState', enabled, tier, muted, selfMuted, deaf, transmitting, hasMicrophone, and the
+// settings }) when it changes, and answers voiceDevicesAsk with voiceDevices and voiceLevelAsk with
+// voiceLevel for a few seconds. The other calls go down as voiceSettings, voiceTierAsk, voiceMute,
+// voiceHearSelf and voiceZones. Everything is checked here, so a bad file leaves voice working
+// without effects and tells the script why.
 
-const MODES = Object.freeze(['push', 'voice']);
+const MODES = Object.freeze(['push', 'voice', 'open']);
 const TIERS = Object.freeze(['whisper', 'normal', 'shout']);
 const ROOMS = Object.freeze(['outdoors', 'hut', 'tavern', 'hall', 'church', 'dungeon']);
 const MAX_ZONES = 512;
+const MAX_DEVICE_NAME = 256;
+const MAX_HEAR_SECONDS = 30;
+// The game client tells the level for 3 seconds after it was asked.
+const LEVEL_ASK_MILLISECONDS = 1000;
+
+function volumeUpTo(most) {
+  return {
+    valid: (value) => Number.isFinite(value) && value >= 0 && value <= most,
+    wanted: `a number from 0 to ${most}`,
+  };
+}
+
+const DEVICE = Object.freeze({
+  valid: (value) => typeof value === 'string' && value.length <= MAX_DEVICE_NAME,
+  wanted: "a device's name, or '' for the computer's default",
+});
+const SWITCH = Object.freeze({
+  valid: (value) => typeof value === 'boolean',
+  wanted: 'true or false',
+});
+
+// Each setting a script may read and change, and what it takes.
+const SETTINGS = Object.freeze({
+  mode: { valid: (value) => MODES.includes(value), wanted: "'push', 'voice' or 'open'" },
+  inputDevice: DEVICE,
+  outputDevice: DEVICE,
+  inputVolume: volumeUpTo(4),
+  outputVolume: volumeUpTo(2),
+  sensitivity: volumeUpTo(1),
+  echoCancellation: SWITCH,
+  noiseRemoval: SWITCH,
+});
+
+function checkedSettings(changes) {
+  if (changes === null || typeof changes !== 'object' || Array.isArray(changes)) {
+    throw new TypeError('LocalVoice.setSettings takes an object of settings');
+  }
+  const checked = {};
+  for (const [name, value] of Object.entries(changes)) {
+    const setting = Object.hasOwn(SETTINGS, name) ? SETTINGS[name] : null;
+    if (!setting) {
+      throw new TypeError(`LocalVoice.setSettings: unknown setting ${name}`);
+    }
+    if (!setting.valid(value)) {
+      throw new TypeError(`LocalVoice.setSettings: ${name} is ${setting.wanted}`);
+    }
+    checked[name] = value;
+  }
+  return checked;
+}
 
 function isPoint(value) {
   return (
@@ -57,9 +109,10 @@ function flatZones(zones) {
 }
 
 class ResourceLocalVoice {
-  constructor({ send, emit }) {
+  constructor({ send, emit, now = Date.now }) {
     this.send = send;
     this.emit = emit;
+    this.now = now;
     this.state = {
       enabled: false,
       tier: 1,
@@ -68,7 +121,20 @@ class ResourceLocalVoice {
       transmitting: false,
       hasMicrophone: false,
     };
-    this.mode = 'push';
+    this.selfMuted = false;
+    this.settings = {
+      mode: 'push',
+      inputDevice: '',
+      outputDevice: '',
+      inputVolume: 1,
+      outputVolume: 1,
+      sensitivity: 0.5,
+      echoCancellation: false,
+      noiseRemoval: true,
+    };
+    this.level = 0;
+    this.levelAskedAt = -Infinity;
+    this.waitingForDevices = [];
   }
 
   // { op: 'voiceState', ... } from the game client.
@@ -82,12 +148,69 @@ class ResourceLocalVoice {
       transmitting: message.transmitting === true,
       hasMicrophone: message.hasMicrophone === true,
     };
-    if (typeof message.mode === 'string') {
-      this.mode = message.mode;
+    for (const [name, setting] of Object.entries(SETTINGS)) {
+      if (setting.valid(message[name])) {
+        this.settings[name] = message[name];
+      }
     }
+    this.setSelfMuted(message.selfMuted === true);
     if (before !== this.state.transmitting) {
       this.emit('localVoiceTransmitting', [this.state.transmitting]);
     }
+  }
+
+  setSelfMuted(muted) {
+    if (this.selfMuted !== muted) {
+      this.selfMuted = muted;
+      this.emit('localVoiceSelfMuted', [muted]);
+    }
+  }
+
+  // { op: 'voiceLevel', level } from the game client.
+  receiveLevel(message) {
+    this.level = Number.isFinite(message.level) ? message.level : 0;
+  }
+
+  // { op: 'voiceDevices', inputs, outputs } from the game client: everyone who asked gets them.
+  receiveDevices(message) {
+    const names = (list) =>
+      Array.isArray(list) ? list.filter((name) => typeof name === 'string') : [];
+    const waiting = this.waitingForDevices;
+    this.waitingForDevices = [];
+    for (const resolve of waiting) {
+      resolve({ inputs: names(message.inputs), outputs: names(message.outputs) });
+    }
+  }
+
+  askForDevices() {
+    return new Promise((resolve) => {
+      this.waitingForDevices.push(resolve);
+      if (this.waitingForDevices.length === 1) {
+        this.send({ op: 'voiceDevicesAsk' });
+      }
+    });
+  }
+
+  inputLevel() {
+    const now = this.now();
+    if (now - this.levelAskedAt >= LEVEL_ASK_MILLISECONDS) {
+      // A level from an earlier look is no longer true.
+      if (now - this.levelAskedAt >= 3 * LEVEL_ASK_MILLISECONDS) {
+        this.level = 0;
+      }
+      this.levelAskedAt = now;
+      this.send({ op: 'voiceLevelAsk' });
+    }
+    return this.level;
+  }
+
+  changeSettings(changes) {
+    const checked = checkedSettings(changes);
+    if (Object.keys(checked).length === 0) {
+      return;
+    }
+    Object.assign(this.settings, checked);
+    this.send({ op: 'voiceSettings', ...checked });
   }
 
   facade() {
@@ -106,13 +229,32 @@ class ResourceLocalVoice {
         }
         voice.send({ op: 'voiceTierAsk', tier: index });
       },
-      getMode: () => voice.mode,
+      getMode: () => voice.settings.mode,
       setMode(mode) {
         if (!MODES.includes(mode)) {
-          throw new TypeError("LocalVoice.setMode: mode is 'push' or 'voice'");
+          throw new TypeError("LocalVoice.setMode: mode is 'push', 'voice' or 'open'");
         }
-        voice.mode = mode;
-        voice.send({ op: 'voiceSettings', mode });
+        voice.changeSettings({ mode });
+      },
+      getSettings: () => ({ ...voice.settings }),
+      setSettings(changes) {
+        voice.changeSettings(changes);
+      },
+      getDevices: () => voice.askForDevices(),
+      getInputLevel: () => voice.inputLevel(),
+      isSelfMuted: () => voice.selfMuted,
+      setSelfMuted(muted) {
+        if (typeof muted !== 'boolean') {
+          throw new TypeError('LocalVoice.setSelfMuted takes true or false');
+        }
+        voice.setSelfMuted(muted);
+        voice.send({ op: 'voiceMute', muted });
+      },
+      hearSelf(seconds) {
+        if (!Number.isFinite(seconds) || seconds < 0 || seconds > MAX_HEAR_SECONDS) {
+          throw new RangeError(`LocalVoice.hearSelf takes 0 to ${MAX_HEAR_SECONDS} seconds`);
+        }
+        voice.send({ op: 'voiceHearSelf', seconds });
       },
       setZones(zones) {
         voice.send({ op: 'voiceZones', zones: flatZones(zones) });

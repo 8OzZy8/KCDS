@@ -100,6 +100,26 @@ struct Pair {
   }
 };
 
+// Five notes, three a second, as a flute plays them: a tone with two overtones and a little breath,
+// each note rising from silence.
+void play_melody(Pair& pair) {
+  pair.a->set_test_devices(
+      [time = 0.0, angle = 0.0, random = 1u](float* out, std::size_t count) mutable {
+        constexpr double kNotesASecond = 3.0;
+        for (std::size_t i = 0; i < count; ++i) {
+          time += 1.0 / 48000.0;
+          random = random * 1103515245u + 12345u;
+          const double breath = double(int((random >> 16) & 32767u) - 16384) / 16384.0;
+          const int note = int(time * kNotesASecond) % 5;
+          angle += 2.0 * 3.14159265 * 520.0 * (1.0 + 0.12 * note) / 48000.0;
+          const double rise = std::min(1.0, std::fmod(time * kNotesASecond, 1.0) * 8.0);
+          out[i] = float(rise * (0.15 * std::sin(angle) + 0.05 * std::sin(2.0 * angle) +
+                                 0.02 * std::sin(3.0 * angle) + 0.01 * breath));
+        }
+      },
+      [](const float*, std::size_t) {});
+}
+
 float rms(const std::vector<float>& samples, std::size_t skip) {
   double sum = 0.0;
   std::size_t count = 0;
@@ -239,6 +259,87 @@ KCD2S_TEST(voice_engine, a_muted_player_sends_nothing) {
   pair.a->set_push_to_talk(true);
   pair.run(50);
   KCD2S_CHECK_EQ(pair.a->stats().frames_sent, std::uint64_t{0});
+}
+
+KCD2S_TEST(voice_engine, an_open_microphone_sends_until_the_player_mutes_it) {
+  Pair pair;
+  pair.a->set_mode(TalkMode::OpenMicrophone);
+  // A plain tone is no speech, which voice activation would keep out.
+  pair.run(50);
+  const auto sent = pair.a->stats().frames_sent;
+  KCD2S_CHECK(sent >= 24u && sent <= 26u);
+  pair.a->set_self_muted(true);
+  pair.run(50);
+  KCD2S_CHECK_EQ(pair.a->stats().frames_sent, sent);
+  KCD2S_CHECK(!pair.a->stats().transmitting);
+  pair.a->set_self_muted(false);
+  pair.run(50);
+  KCD2S_CHECK(pair.a->stats().frames_sent > sent);
+}
+
+KCD2S_TEST(voice_engine, the_players_mute_and_the_servers_do_not_lift_each_other) {
+  Pair pair;
+  pair.a->set_mode(TalkMode::OpenMicrophone);
+  pair.a->set_muted(true);
+  pair.a->set_self_muted(true);
+  pair.a->set_self_muted(false);
+  pair.run(50);
+  KCD2S_CHECK_EQ(pair.a->stats().frames_sent, std::uint64_t{0});
+}
+
+KCD2S_TEST(voice_engine, a_melody_loses_notes_to_voice_activation_and_none_to_an_open_microphone) {
+  Pair voice;
+  play_melody(voice);
+  voice.a->set_mode(TalkMode::VoiceActivation);
+  voice.run(1000);
+  Pair open;
+  play_melody(open);
+  open.a->set_mode(TalkMode::OpenMicrophone);
+  open.run(1000);
+  KCD2S_CHECK(voice.a->stats().frames_sent < 400u);
+  KCD2S_CHECK(open.a->stats().frames_sent >= 499u);
+}
+
+KCD2S_TEST(voice_engine, a_melody_is_louder_without_noise_removal) {
+  float heard[2] = {};
+  for (const bool removal : {false, true}) {
+    Pair pair;
+    play_melody(pair);
+    pair.a->set_mode(TalkMode::OpenMicrophone);
+    pair.a->set_noise_removal(removal);
+    pair.b->set_talker_position(7, Vec3{0.0f, 1.0f, 0.0f});
+    pair.run(1000);
+    heard[removal ? 1 : 0] = rms(pair.heard_left, 96000);
+  }
+  KCD2S_CHECK(heard[0] > 1.2f * heard[1]);
+}
+
+KCD2S_TEST(voice_engine, hearing_oneself_plays_the_microphone_and_sends_nothing) {
+  Pair pair;
+  std::vector<float> own;
+  double phase = 0.0;
+  pair.a->set_test_devices(
+      [&phase](float* out, std::size_t count) {
+        for (std::size_t i = 0; i < count; ++i) {
+          out[i] = 0.2f * float(std::sin(phase));
+          phase += 2.0 * 3.14159265 * 440.0 / 48000.0;
+        }
+      },
+      [&own](const float* stereo, std::size_t count) {
+        own.insert(own.end(), stereo, stereo + count * 2);
+      });
+  pair.a->set_noise_removal(false);
+  pair.a->set_push_to_talk(true);
+  pair.a->hear_self(60000);
+  pair.run(50);
+  KCD2S_CHECK_EQ(pair.a->stats().frames_sent, std::uint64_t{0});
+  KCD2S_CHECK(rms(own, own.size() / 2) > 0.05f);
+  pair.a->hear_self(0);
+  pair.run(10);
+  own.clear();
+  pair.run(50);
+  KCD2S_CHECK(rms(own, 0) < 0.001f);
+  KCD2S_CHECK(pair.a->stats().frames_sent > 0u);
 }
 
 KCD2S_TEST(voice_engine, a_voice_comes_out_of_the_other_engine) {

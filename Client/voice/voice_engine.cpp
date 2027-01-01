@@ -376,10 +376,16 @@ class VoiceEngine::Impl {
     }
     // Push to talk with the key up: nothing goes out, so the noise removal rests. The microphone's
     // level is still measured for the settings' meter.
-    const bool resting = mode_.load() == TalkMode::PushToTalk && !push_to_talk_.load();
+    const bool hearing_self = hears_self();
+    const bool resting =
+        mode_.load() == TalkMode::PushToTalk && !push_to_talk_.load() && !hearing_self;
     float voice_probability = 1.0f;
     if (denoise_ && !resting) {
-      voice_probability = rnnoise_process_frame(denoise_, scaled, scaled);
+      float cleaned[kCaptureChunk];
+      voice_probability = rnnoise_process_frame(denoise_, cleaned, scaled);
+      if (noise_removal_.load()) {
+        std::copy(cleaned, cleaned + kCaptureChunk, scaled);
+      }
     }
     float energy = 0.0f;
     for (std::size_t i = 0; i < kCaptureChunk; ++i) {
@@ -398,7 +404,10 @@ class VoiceEngine::Impl {
       scaled[i] = soft_clip(scaled[i] * agc_gain_);
     }
 
-    const bool wanted = wants_to_send(voice_probability);
+    if (hearing_self) {
+      play_to_self(scaled, voice_probability);
+    }
+    const bool wanted = !hearing_self && wants_to_send(voice_probability);
     transmitting_.store(wanted);
     if (!wanted) {
       pending_mono_.clear();
@@ -418,18 +427,58 @@ class VoiceEngine::Impl {
   }
 
   bool wants_to_send(float voice_probability) {
-    if (muted_.load() || !encoder_) {
+    if (muted_.load() || self_muted_.load() || !encoder_) {
       return false;
     }
     if (mode_.load() == TalkMode::PushToTalk) {
       return push_to_talk_.load();
     }
+    return mode_.load() == TalkMode::OpenMicrophone || voice_opens(voice_probability);
+  }
+
+  // Voice activation: open while this is speech, and a little after its end.
+  bool voice_opens(float voice_probability) {
     if (voice_probability >= voice_threshold_.load()) {
       hangover_ = kHangoverFrames;
     } else if (hangover_ > 0) {
       --hangover_;
     }
     return hangover_ > 0;
+  }
+
+  static std::int64_t now_milliseconds() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+  }
+
+  bool hears_self() const {
+    return now_milliseconds() < hear_self_until_.load();
+  }
+
+  // The player's own voice to their output. With voice activation only what would be sent, so the
+  // sensitivity can be set by ear; the other modes play all of it.
+  void play_to_self(const float* mono, float voice_probability) {
+    if (mode_.load() == TalkMode::VoiceActivation && !voice_opens(voice_probability)) {
+      return;
+    }
+    std::lock_guard<std::mutex> lock(self_mutex_);
+    self_fifo_.push(mono, kCaptureChunk);
+  }
+
+  // Adds a block of the player's own voice to the output, in the middle and with no room echo.
+  void add_self(float* left, float* right, float volume) {
+    std::lock_guard<std::mutex> lock(self_mutex_);
+    if (!hears_self()) {
+      self_fifo_.clear();
+      return;
+    }
+    float mono[kBlockSamples] = {};
+    self_fifo_.pop(mono, kBlockSamples);
+    for (std::size_t i = 0; i < kBlockSamples; ++i) {
+      left[i] += mono[i] * volume;
+      right[i] += mono[i] * volume;
+    }
   }
 
   void send_block(const float* mono, std::uint8_t loudness) {
@@ -598,6 +647,7 @@ class VoiceEngine::Impl {
       streams_.store(std::uint32_t(talkers_.size()));
       echo_.process(left, right, kBlockSamples);
     }
+    add_self(left, right, output_volume_.load());
     float stereo[kBlockSamples * 2];
     for (std::size_t i = 0; i < kBlockSamples; ++i) {
       stereo[i * 2] = soft_clip(left[i]);
@@ -675,6 +725,7 @@ class VoiceEngine::Impl {
   std::atomic<TalkMode> mode_{TalkMode::PushToTalk};
   std::atomic<bool> push_to_talk_{false};
   std::atomic<bool> muted_{false};
+  std::atomic<bool> self_muted_{false};
   std::atomic<bool> deaf_{false};
   // Under mix_mutex_: when the output last mixed a block.
   std::chrono::steady_clock::time_point last_mix_{};
@@ -685,6 +736,12 @@ class VoiceEngine::Impl {
   std::atomic<float> input_level_{0.0f};
   std::atomic<float> voice_threshold_{kVoiceOpen};
   std::atomic<bool> echo_cancellation_{false};
+  std::atomic<bool> noise_removal_{true};
+  // The steady clock's milliseconds until which the player hears themselves.
+  std::atomic<std::int64_t> hear_self_until_{0};
+  std::mutex self_mutex_;
+  // Short: it is the delay between speaking and hearing it.
+  AudioFifo<float> self_fifo_{kBlockSamples * 4};
   // 10 ms frames, echoes up to 200 ms (a room and the devices' own delay).
   EchoCanceller echo_canceller_{kCaptureChunk, 9600, 48000};
   std::atomic<bool> has_input_{false};
@@ -773,6 +830,9 @@ void VoiceEngine::set_tier(std::uint8_t, float range_meters) {
 void VoiceEngine::set_muted(bool muted) {
   impl_->muted_.store(muted);
 }
+void VoiceEngine::set_self_muted(bool muted) {
+  impl_->self_muted_.store(muted);
+}
 void VoiceEngine::set_deaf(bool deaf) {
   impl_->deaf_.store(deaf);
 }
@@ -789,6 +849,15 @@ void VoiceEngine::set_echo_cancellation(bool on) {
   impl_->echo_cancellation_.store(on);
 }
 
+void VoiceEngine::set_noise_removal(bool on) {
+  impl_->noise_removal_.store(on);
+}
+
+void VoiceEngine::hear_self(std::uint32_t milliseconds) {
+  impl_->hear_self_until_.store(
+      milliseconds == 0 ? 0 : Impl::now_milliseconds() + std::int64_t(milliseconds));
+}
+
 void VoiceEngine::set_voice_threshold(float probability) {
   impl_->voice_threshold_.store(probability);
 }
@@ -796,6 +865,9 @@ void VoiceEngine::set_voice_threshold(float probability) {
 void VoiceEngine::set_input_device(const std::string& name) {
   {
     std::lock_guard<std::mutex> lock(impl_->device_mutex_);
+    if (impl_->input_name_ == name) {
+      return;
+    }
     impl_->input_name_ = name;
   }
   impl_->reopen_devices();
@@ -803,6 +875,9 @@ void VoiceEngine::set_input_device(const std::string& name) {
 void VoiceEngine::set_output_device(const std::string& name) {
   {
     std::lock_guard<std::mutex> lock(impl_->device_mutex_);
+    if (impl_->output_name_ == name) {
+      return;
+    }
     impl_->output_name_ = name;
   }
   impl_->reopen_devices();

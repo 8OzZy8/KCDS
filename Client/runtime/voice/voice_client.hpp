@@ -13,9 +13,13 @@
 
 namespace kcds::runtime::voice {
 
+// When the microphone is heard: while the talk key is held, when the player speaks, or always until
+// they mute it.
+enum class TalkBy { Key, Voice, OpenMicrophone };
+
 // How the player talks; kept on this computer in %LOCALAPPDATA%/KCDS/voice.json.
 struct Settings {
-  bool voice_activation = false;
+  TalkBy talk_by = TalkBy::Key;
   float input_volume = 1.0f;
   float output_volume = 1.0f;
   std::string input_device;
@@ -27,6 +31,8 @@ struct Settings {
   bool show_own_mic = true;
   // For players on speakers: their voices taken back out of the microphone.
   bool echo_cancellation = false;
+  // Off for an instrument, which it makes quieter.
+  bool noise_removal = true;
 };
 
 // Before a session's first frame: where its voice datagrams go.
@@ -49,11 +55,24 @@ void frame();
 void pump(const std::function<bool(const kcd2s::sdk::Value&)>& send);
 
 // For local::Client::set_local_runtime_handler: true when the message was a voice one.
-//   { op: "voiceSettings", ...any of Settings }, { op: "voiceTierAsk", tier }
+//   { op: "voiceSettings", ...any of mode, inputDevice, outputDevice, inputVolume, outputVolume,
+//     sensitivity, echoCancellation, noiseRemoval }, { op: "voiceTierAsk", tier },
+//   { op: "voiceMute", muted }, { op: "voiceHearSelf", seconds },
+//   { op: "voiceDevicesAsk" }: answered by pump with voiceDevices { inputs, outputs },
+//   { op: "voiceLevelAsk" }: pump tells voiceLevel { level } for the next seconds.
 bool handle_runtime_message(const kcd2s::sdk::Value& message);
 
 // Whether this player's voice is being heard now, for their plate. Engine thread.
 bool is_talking(std::uint32_t player);
+
+// The player's own mute, until they lift it or the game ends.
+bool self_muted();
+
+// Voice activation's sensitivity, 0 to 1, as the settings show it, and the threshold it stands for.
+float sensitivity_of(float threshold);
+float threshold_of(float sensitivity);
+// The microphone's level on a meter, 0 to 1, as an ear hears it: quiet speech shows too.
+float meter_of(float level);
 
 Settings settings();
 void set_settings(const Settings& changed);

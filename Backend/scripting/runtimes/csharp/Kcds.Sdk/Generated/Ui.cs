@@ -12,9 +12,11 @@ using Kcds.Runtime;
 namespace Kcds.Ui;
 
 /// <summary>
-/// Client only. This player's voice chat: what state it is in, how they talk, and which rooms
-/// change how voices sound. The player chooses push-to-talk or voice activation on the game's
-/// Settings &gt; KCDS page, and the keys in the game's controls settings. (Client only.)
+/// Client only. This player's voice chat: what state it is in, how they talk, their microphone and
+/// speakers, and which rooms change how voices sound. The player sets the same on the game's
+/// Settings &gt; KCDS page, and the keys (talk, range and mute) in the game's controls settings.
+/// Settings are kept on their computer and are the same on every server, so change them only when
+/// the player asks, as on your own settings page. (Client only.)
 /// </summary>
 public static class LocalVoice
 {
@@ -38,7 +40,7 @@ public static class LocalVoice
     public static bool IsTransmitting() => Sdk.Call<bool>("ui", "LocalVoice", "isTransmitting");
 
     /// <summary>
-    /// Whether the server silenced this player. (Client only.)
+    /// Whether the server silenced this player. For their own mute, see isSelfMuted. (Client only.)
     /// </summary>
     /// <returns>boolean</returns>
     public static bool IsMuted() => Sdk.Call<bool>("ui", "LocalVoice", "isMuted");
@@ -64,7 +66,9 @@ public static class LocalVoice
     public static void RequestTier(object? tier) => Sdk.Call("ui", "LocalVoice", "requestTier", tier);
 
     /// <summary>
-    /// How this player talks: 'push' for push-to-talk or 'voice' for voice activation. (Client only.)
+    /// How this player talks: 'push' for push-to-talk, 'voice' for voice activation or 'open' for an
+    /// open microphone, heard until they mute it: for an instrument, whose notes voice activation
+    /// drops. (Client only.)
     /// </summary>
     /// <returns>string</returns>
     public static string GetMode() => Sdk.Call<string>("ui", "LocalVoice", "getMode");
@@ -72,9 +76,62 @@ public static class LocalVoice
     /// <summary>
     /// Sets how this player talks, and keeps it on this computer. (Client only.)
     /// </summary>
-    /// <param name="mode">'push' or 'voice'.</param>
+    /// <param name="mode">'push', 'voice' or 'open'.</param>
     /// <returns>void</returns>
     public static void SetMode(object? mode) => Sdk.Call("ui", "LocalVoice", "setMode", mode);
+
+    /// <summary>
+    /// This player's voice settings: { mode, inputDevice, outputDevice, inputVolume, outputVolume,
+    /// sensitivity, echoCancellation, noiseRemoval }. See setSettings. (Client only.)
+    /// </summary>
+    public static JsValue GetSettings() => Sdk.Call<JsValue>("ui", "LocalVoice", "getSettings");
+
+    /// <summary>
+    /// Changes some of this player's voice settings, at once, and keeps them on this computer. Throws a
+    /// TypeError on an unknown setting or a bad value and changes nothing. (Client only.)
+    /// </summary>
+    /// <param name="changes">Any of: `mode`, as in setMode; `inputDevice` and `outputDevice`, a name from getDevices or '' for the computer's default; `inputVolume`, 0 to 4; `outputVolume`, 0 to 2; `sensitivity` of voice activation, 0 to 1, higher opens for quieter speech; `echoCancellation`, for players on speakers; `noiseRemoval`, which takes out background noise and makes an instrument quieter, so turn it off to play one.</param>
+    /// <returns>void</returns>
+    public static void SetSettings(object? changes = null) => Sdk.Call("ui", "LocalVoice", "setSettings", Sdk.Optional(changes));
+
+    /// <summary>
+    /// The names of the microphones and outputs this computer has: a promise of { inputs, outputs },
+    /// two lists. (Client only.)
+    /// </summary>
+    /// <returns>Promise&lt;{ inputs: string[], outputs: string[] }&gt;</returns>
+    public static Task<JsValue> GetDevices() => Sdk.Call<Task<JsValue>>("ui", "LocalVoice", "getDevices");
+
+    /// <summary>
+    /// How loud the microphone is now, 0 to 1, for a meter: call it again and again while you show one.
+    /// The first call starts the measuring and gives 0. It works while the player is muted too. (Client
+    /// only.)
+    /// </summary>
+    /// <returns>number</returns>
+    public static double GetInputLevel() => Sdk.Call<double>("ui", "LocalVoice", "getInputLevel");
+
+    /// <summary>
+    /// Whether this player muted their own microphone, with the mute key or from a script. The mute
+    /// lasts until they lift it or close the game. (Client only.)
+    /// </summary>
+    /// <returns>boolean</returns>
+    public static bool IsSelfMuted() => Sdk.Call<bool>("ui", "LocalVoice", "isSelfMuted");
+
+    /// <summary>
+    /// Mutes this player's own microphone or lifts that mute, as the mute key does. It does not lift
+    /// the server's. The localVoiceSelfMuted event tells every change. (Client only.)
+    /// </summary>
+    /// <param name="muted">true to mute, false to be heard again.</param>
+    /// <returns>void</returns>
+    public static void SetSelfMuted(object? muted) => Sdk.Call("ui", "LocalVoice", "setSelfMuted", muted);
+
+    /// <summary>
+    /// Plays this player's own microphone to them, as others would hear it, to try the microphone and
+    /// the output. Nobody else hears them meanwhile. With voice activation they hear only what it would
+    /// send. (Client only.)
+    /// </summary>
+    /// <param name="seconds">How long, 0 to 30; 0 ends it.</param>
+    /// <returns>void</returns>
+    public static void HearSelf(object? seconds) => Sdk.Call("ui", "LocalVoice", "hearSelf", seconds);
 
     /// <summary>
     /// Sets the places where voices sound different on this client, replacing the last list. A zone

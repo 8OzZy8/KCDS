@@ -180,6 +180,7 @@ constexpr float kKeyBorderAlpha = 0.45f;
 
 const wchar_t* const kTierLabels[] = {L"WHISPER", L"NORMAL", L"SHOUT"};
 constexpr wchar_t kMutedLabel[] = L"MUTED";
+constexpr wchar_t kSelfMutedLabel[] = L"MIC OFF";
 
 std::mutex state_mutex;
 State latest;
@@ -446,15 +447,18 @@ void paint(ID2D1DeviceContext* canvas, float width, float height) {
   const bool motion = animations_on();
   const float scale = height / kReferenceHeight;
   const auto px = [scale](float design) { return std::round(design * scale); };
-  const bool talking = state.talking && !state.muted;
-  const Look& look = state.muted ? kMuted : talking ? (tier == 2 ? kShout : kTalk) : kIdle;
-  const std::wstring label = state.muted ? kMutedLabel : kTierLabels[tier];
+  const bool muted = state.muted || state.self_muted;
+  const bool talking = state.talking && !muted;
+  const Look& look = muted ? kMuted : talking ? (tier == 2 ? kShout : kTalk) : kIdle;
+  const std::wstring label = state.muted        ? kMutedLabel
+                             : state.self_muted ? kSelfMutedLabel
+                                                : kTierLabels[tier];
   if (!lay_out(label_text, label, hud::text::kCinzel, std::max(8.0f, px(kLabelSize)),
                DWRITE_FONT_WEIGHT_SEMI_BOLD, hud::text::cinzel_fallback(), kLabelSpacing * scale)) {
     return;
   }
-  const bool show_key = state.push_to_talk && !state.muted && !state.key.empty();
-  const bool show_pips = !state.muted && !show_key;
+  const bool show_key = state.push_to_talk && !muted && !state.key.empty();
+  const bool show_pips = !muted && !show_key;
   if (show_key) {
     lay_out(key_text, state.key, hud::text::kGaramond, std::max(8.0f, px(kKeySize)),
             DWRITE_FONT_WEIGHT_BOLD, hud::text::garamond_fallback(), 0.0f);
@@ -537,7 +541,7 @@ void paint(ID2D1DeviceContext* canvas, float width, float height) {
   canvas->FillEllipse(disc_shape, brush);
   brush->SetColor(color_of(look.disc_border, look.disc_border_alpha));
   canvas->DrawEllipse(disc_shape, brush, std::max(1.0f, scale));
-  draw_glyph(canvas, state.muted ? resources.muted_mic.Get() : resources.mic.Get(), disc_x, middle,
+  draw_glyph(canvas, muted ? resources.muted_mic.Get() : resources.mic.Get(), disc_x, middle,
              px(kGlyph), color_of(look.glyph, 1.0f));
   // The label, flashing once to the lightest gold when the range changed.
   float x = left + px(kPadLeft) + disc + gap;

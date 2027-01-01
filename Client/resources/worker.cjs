@@ -760,6 +760,10 @@ self.onmessage = ({ data }) => {
     runtime.characterCreator.receiveStage(data);
   } else if (data.op === 'voiceState') {
     runtime.localVoice.update(data);
+  } else if (data.op === 'voiceLevel') {
+    runtime.localVoice.receiveLevel(data);
+  } else if (data.op === 'voiceDevices') {
+    runtime.localVoice.receiveDevices(data);
   } else if (data.op === 'noclipState') {
     runtime.noclip.receiveState(data);
   } else if (data.op === 'noclipEnded') {

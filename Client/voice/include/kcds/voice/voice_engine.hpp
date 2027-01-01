@@ -16,7 +16,9 @@
 
 namespace kcds::voice {
 
-enum class TalkMode : std::uint8_t { PushToTalk = 0, VoiceActivation = 1 };
+// OpenMicrophone sends everything the microphone hears until the player mutes it: voice activation
+// keeps out what does not sound like speech, so it drops notes of an instrument.
+enum class TalkMode : std::uint8_t { PushToTalk = 0, VoiceActivation = 1, OpenMicrophone = 2 };
 
 struct Vec3 {
   float x = 0.0f;
@@ -65,6 +67,8 @@ class VoiceEngine {
   void set_tier(std::uint8_t tier, float range_meters);
   // A server-side silence: nothing is sent.
   void set_muted(bool muted);
+  // The player's own mute, beside the server's: nothing is sent while either is on.
+  void set_self_muted(bool muted);
   void set_deaf(bool deaf);
   // Each talker's volume 0 to 2 on the listener's side; output volume for all.
   void set_output_volume(float volume);
@@ -74,6 +78,11 @@ class VoiceEngine {
   void set_voice_threshold(float probability);
   // Takes the speakers' sound back out of the microphone, for players without headphones.
   void set_echo_cancellation(bool on);
+  // Removes background noise from the microphone. Off for an instrument, which it makes quieter.
+  void set_noise_removal(bool on);
+  // The player hears their own microphone for this long, as the others would hear it, and nothing
+  // is sent meanwhile. 0 ends it.
+  void hear_self(std::uint32_t milliseconds);
   void set_input_device(const std::string& name);
   void set_output_device(const std::string& name);
   std::vector<std::string> input_devices() const;

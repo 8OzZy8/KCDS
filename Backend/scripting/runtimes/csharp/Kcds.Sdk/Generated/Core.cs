@@ -1242,8 +1242,15 @@ public static class EventNames
     public const string LocalPlayerRevived = "localPlayerRevived";
 
     /// <summary>
-    /// Client only. This player's voice started or stopped going out: they hold the talk key, or voice
-    /// activation heard them. Arguments: (transmitting). (Client only.)
+    /// Client only. This player muted their own microphone or lifted that mute, with the mute key or
+    /// from a script. Arguments: (muted). (Client only.)
+    /// </summary>
+    public const string LocalVoiceSelfMuted = "localVoiceSelfMuted";
+
+    /// <summary>
+    /// Client only. This player's voice started or stopped going out: they hold the talk key, voice
+    /// activation heard them, or their open microphone is not muted. Arguments: (transmitting). (Client
+    /// only.)
     /// </summary>
     public const string LocalVoiceTransmitting = "localVoiceTransmitting";
 

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -49,6 +48,7 @@ constexpr const char* kSensitivity = "KcdsVoiceSensitivity";
 constexpr const char* kInput = "KcdsVoiceInput";
 constexpr const char* kOutput = "KcdsVoiceOutput";
 constexpr const char* kEcho = "KcdsVoiceEcho";
+constexpr const char* kNoise = "KcdsVoiceNoise";
 constexpr const char* kTalkingIcons = "KcdsVoiceTalkingIcons";
 constexpr const char* kOwnMic = "KcdsVoiceOwnMic";
 // The third-person camera's limits (camera/camera_setting.hpp), on the same page.
@@ -57,11 +57,6 @@ constexpr const char* kCameraDistance = "KcdsCameraDistance";
 // The web views' sound (web/web_audio.hpp), on the same page.
 constexpr const char* kBrowserVolume = "KcdsBrowserVolume";
 constexpr const char* kModelCuts = "KcdsModelCuts";
-
-// Voice activation's threshold (how sure it must be that this is speech) runs from 0.9 (the
-// slider's left, hardest to open) to 0.3 (its right, opens easily).
-constexpr float kThresholdHardest = 0.9f;
-constexpr float kThresholdEasiest = 0.3f;
 
 // Raised on the game thread while the game builds its sound page.
 // The KCDS page is shown (its microphone meter moves). Its rows apply and save at once, so leaving
@@ -138,8 +133,6 @@ void add_rows() {
   const Settings values = kcds::runtime::voice::settings();
   shown_inputs = kcds::runtime::voice::input_devices();
   shown_outputs = kcds::runtime::voice::output_devices();
-  const float sensitivity =
-      (kThresholdHardest - values.voice_threshold) / (kThresholdHardest - kThresholdEasiest);
   add_heading("kcds_voice", "Voice chat");
   add_slider(kVolume, "Voice chat volume", values.output_volume, 0.0f, 2.0f,
              "How loud the other players' voices are.");
@@ -147,10 +140,12 @@ void add_rows() {
              "How loud your voice is for the others.");
   // frame() sets it to the microphone's level (a disabled slider shows no value).
   add_slider(kMicTest, "Microphone test", 0.0f, 0.0f, 1.0f, "Speak: the bar moves.");
-  add_choice(kMode, "Voice chat talk mode", {"Push to talk", "By voice"},
-             values.voice_activation ? 1 : 0,
-             "Push to talk sends your voice while you hold the talk key (Key bindings).");
-  add_slider(kSensitivity, "Voice activation sensitivity", sensitivity, 0.0f, 1.0f,
+  add_choice(kMode, "Voice chat talk mode", {"Push to talk", "By voice", "Open microphone"},
+             int(values.talk_by),
+             "Push to talk sends your voice while you hold the talk key (Key bindings). An open "
+             "microphone is heard all the time, until you press the mute key.");
+  add_slider(kSensitivity, "Voice activation sensitivity",
+             kcds::runtime::voice::sensitivity_of(values.voice_threshold), 0.0f, 1.0f,
              "Higher opens the microphone for quieter speech.");
   add_choice(kInput, "Microphone", device_options(shown_inputs),
              device_choice(shown_inputs, values.input_device), "");
@@ -158,6 +153,8 @@ void add_rows() {
              device_choice(shown_outputs, values.output_device), "");
   add_switch(kEcho, "Echo cancellation", values.echo_cancellation,
              "For speakers: the others' voices are taken back out of your microphone.");
+  add_switch(kNoise, "Noise removal", values.noise_removal,
+             "Takes background noise out of your microphone. Turn it off to play an instrument.");
   add_switch(kTalkingIcons, "Talking icons", values.show_talking_icons,
              "A microphone beside the names of the players talking.");
   add_switch(kOwnMic, "Own microphone icon", values.show_own_mic,
@@ -222,7 +219,7 @@ std::int64_t __fastcall hooked_value_event(void* settings, void* id, float value
   } else if (name == kMicVolume) {
     values.input_volume = value;
   } else if (name == kSensitivity) {
-    values.voice_threshold = kThresholdHardest - value * (kThresholdHardest - kThresholdEasiest);
+    values.voice_threshold = kcds::runtime::voice::threshold_of(value);
   } else {
     ours = false;
   }
@@ -243,13 +240,15 @@ std::int64_t __fastcall hooked_choice_event(void* settings, void* id, unsigned c
     }
     ours = false;
   } else if (name == kMode) {
-    values.voice_activation = choice == 1;
+    values.talk_by = choice <= unsigned(TalkBy::OpenMicrophone) ? TalkBy(choice) : TalkBy::Key;
   } else if (name == kInput) {
     values.input_device = device_of(shown_inputs, choice);
   } else if (name == kOutput) {
     values.output_device = device_of(shown_outputs, choice);
   } else if (name == kEcho) {
     values.echo_cancellation = choice == 1;
+  } else if (name == kNoise) {
+    values.noise_removal = choice == 1;
   } else if (name == kTalkingIcons) {
     values.show_talking_icons = choice == 1;
   } else if (name == kOwnMic) {
@@ -277,12 +276,6 @@ double __fastcall hooked_apply_volumes(void* settings, const float* volumes, cha
   return original_apply_volumes(settings, volumes, refresh);
 }
 
-// The microphone's level on the meter: the square root shows quiet speech, as an ear hears it.
-float meter_of(float level) {
-  // In parentheses: Windows.h (through MinHook.h) defines a min macro.
-  return (std::min)(1.0f, std::sqrt(level) * 2.0f);
-}
-
 bool hook(void* target, void* detour, void** original) {
   return MH_CreateHook(target, detour, original) == MH_OK;
 }
@@ -308,7 +301,7 @@ void frame() {
     return;
   }
   shown_at = now;
-  const float meter = meter_of(kcds::runtime::voice::input_level());
+  const float meter = kcds::runtime::voice::meter_of(kcds::runtime::voice::input_level());
   call("SetValue", sdk::Value::Array{sdk::Value(std::string(kMicTest)), sdk::Value(kListContainer),
                                      sdk::Value(double(meter))});
 }

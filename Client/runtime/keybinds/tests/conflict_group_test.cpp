@@ -24,11 +24,12 @@ int main() {
   const std::vector<Member> actions = {
       {"kcds_lights_candle", ""},    {"kcds_chat_open", "t"},     {"kcds_work", "e"},
       {"kcds_board", "e"},           {"kcds_third_person", "f5"}, {"kcds_point", "v"},
-      {"kcds_voice_talk", "mouse4"}, {"kcds_voice_tier", "f9"},
+      {"kcds_voice_talk", "mouse4"}, {"kcds_voice_tier", "f9"},   {"kcds_voice_mute", "f11"},
   };
   const std::vector<std::string> group = group_of(actions);
-  const std::vector<std::string> wanted = {"kcds_chat_open", "kcds_third_person", "kcds_point",
-                                           "kcds_voice_talk", "kcds_voice_tier"};
+  const std::vector<std::string> wanted = {"kcds_chat_open",  "kcds_third_person",
+                                           "kcds_point",      "kcds_voice_talk",
+                                           "kcds_voice_tier", "kcds_voice_mute"};
   expect(group == wanted, "the shared E pair and the unbound action stay out, the rest in order");
 
   expect(group_of({}).empty(), "no actions, no group");
