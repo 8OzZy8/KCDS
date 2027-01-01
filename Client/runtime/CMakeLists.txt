@@ -36,6 +36,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES inventory/tests/kettles_test.cpp inventory/kettles.cpp)
   kcd2s_add_test(NAME runtime.worn_item_aging TARGET test_runtime_worn_item_aging
     SOURCES inventory/tests/worn_item_aging_test.cpp)
+  kcd2s_add_test(NAME runtime.worn_only TARGET test_runtime_worn_only
+    SOURCES appearance/tests/worn_only_test.cpp appearance/worn_only.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.npc_combat_mode TARGET test_runtime_npc_combat_mode
     SOURCES npcs/combat_mode_test.cpp)
   kcd2s_add_test(NAME runtime.npc_ui_restore TARGET test_runtime_npc_ui_restore
