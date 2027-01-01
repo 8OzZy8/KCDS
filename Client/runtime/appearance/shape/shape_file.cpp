@@ -448,7 +448,8 @@ bool parse_shape_file(const std::vector<std::uint8_t>& bytes, ShapeFile& file, s
 }
 
 Vector3 off_trunk(const std::array<float, 4>& middle, const Vector3& place) {
-  const float up = std::clamp((place[2] - middle[0]) / (middle[2] - middle[0]), 0.0f, 1.0f);
+  const float span = middle[2] - middle[0];
+  const float up = span > 0.0f ? std::clamp((place[2] - middle[0]) / span, 0.0f, 1.0f) : 0.0f;
   return {place[0], place[1] - (middle[1] + (middle[3] - middle[1]) * up), 0.0f};
 }
 
