@@ -14,6 +14,7 @@
 #include "../../level/model_parts.hpp"
 #include "../shape/shape_layers.hpp"
 #include "../skin_binding.hpp"
+#include "quiet_body.hpp"
 
 namespace kcds::runtime::appearance::cut::worn {
 namespace {
@@ -23,6 +24,9 @@ using game_client::slot;
 namespace binding = skin_binding;
 namespace parts = level::parts;
 
+// IAttachment's state and the one it has once its skin has taken over its table of joints.
+constexpr std::size_t kAttachmentState = 36;
+constexpr std::uint8_t kTableTaken = 4;
 constexpr std::size_t kSetFlags = 7;
 constexpr std::size_t kGetFlags = 8;
 constexpr std::size_t kClothAnimation = 27;
@@ -41,6 +45,8 @@ constexpr std::size_t kLongestPath = 512;
 constexpr std::size_t kAttachmentName = 2;
 constexpr const char* kNextPrefix = "kcds_next_";
 constexpr int kMostFramesToReady = 30;
+// What the names of all attachments of ours begin with.
+constexpr const char* kOurPrefix = "kcds_";
 
 using Get = void*(__fastcall*)(void* object);
 
@@ -61,6 +67,10 @@ struct Swapped {
   std::unordered_map<void*, std::uint32_t> added_flags;
   // Its body was there since forget_gone().
   bool seen = true;
+  // heed_dressing() is called for it, and ready() was since.
+  bool heeded = false;
+  bool asked = false;
+  QuietBody quiet;
 };
 // By the body's attachment manager.
 std::unordered_map<void*, Swapped> swapped;
@@ -141,6 +151,23 @@ void drop(const Next& next) {
   }
 }
 
+// Whether the game puts clothes on the body or takes some off.
+bool being_dressed(void* manager) {
+  using GetState = std::uint8_t(__fastcall*)(void* attachment);
+  for (std::uint32_t index = 0; index < kMostAttachments; ++index) {
+    void* attachment = binding::attachment_at(manager, index);
+    if (!attachment) {
+      break;
+    }
+    if (skin_interface(attachment) && name_of(attachment).rfind(kOurPrefix, 0) != 0 &&
+        (binding::leaving(attachment) ||
+         slot<GetState>(attachment, kAttachmentState)(attachment) < kTableTaken)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 std::vector<Worn> skins(void* manager) {
@@ -186,7 +213,38 @@ bool is_model(const std::string& path, const std::string& model) {
   return shape::model_name(path) == plain(model);
 }
 
+void heed_dressing(void* manager) {
+  if (!manager) {
+    return;
+  }
+  Swapped& body = swapped[manager];
+  body.heeded = true;
+  const bool asked = std::exchange(body.asked, false);
+  const bool beside = std::any_of(nexts.begin(), nexts.end(), [manager](const auto& entry) {
+    return entry.second.manager == manager;
+  });
+  const bool dressed = (asked || beside) && being_dressed(manager);
+  body.quiet.frame(asked, dressed);
+  if (!dressed) {
+    return;
+  }
+  // The game makes one skeleton for every skin on the body, those beside its pieces too. The new
+  // clothes do not fit one made with the skins of the old ones, and it takes them off for good.
+  std::erase_if(nexts, [manager](const auto& entry) {
+    const bool there = entry.second.manager == manager;
+    if (there) {
+      drop(entry.second);
+    }
+    return there;
+  });
+}
+
 bool ready(const Worn& worn, void* skin) {
+  Swapped& body = swapped[worn.manager];
+  body.asked = true;
+  if (body.heeded && !body.quiet.quiet()) {
+    return false;
+  }
   const std::string name = next_name(worn.attachment);
   Next& next = nexts[worn.attachment];
   // An attachment of another body can lie where one that is gone was.
@@ -194,8 +252,6 @@ bool ready(const Worn& worn, void* skin) {
     next = {skin, 0, worn.manager, name};
   }
   next.asked = true;
-  // So that forget_gone() knows the body.
-  swapped.try_emplace(worn.manager);
   if (next.frames > kMostFramesToReady) {
     return true;
   }
