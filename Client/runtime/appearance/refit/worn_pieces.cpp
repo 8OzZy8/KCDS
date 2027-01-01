@@ -98,10 +98,9 @@ constexpr std::uint32_t kFace = 22;
 constexpr std::uint32_t kBodyParts[] = {kHead, kTorso, 3,      kHands, kLegs,
                                         kFeet, kNeck,  kWaist, 12,     kFace};
 
-// The shape that keeps cloth off a thigh reaches 1 cm less far beyond her hose than beyond his, and
-// a skirt drawn in at the hips has less room over them to swing in. So the skirts made for him are
-// drawn that much wider on her.
-constexpr float kSkirtRoom = 0.02f;
+// The shape that keeps cloth off a thigh reaches 1 cm less far beyond her hose than beyond his, so
+// the skirts made for him are drawn that much wider on her.
+constexpr float kSkirtRoom = 0.01f;
 // How much farther off her than the skirt under it what hangs from the belt lies.
 constexpr float kBeltRoom = 0.015f;
 
@@ -124,7 +123,7 @@ constexpr char kFemaleHead[] = "Objects/characters/humans/female/head/f_head_000
 constexpr char kMaleSkeleton[] = "Objects/characters/humans/male/skeleton/male.chr";
 constexpr char kFemaleSkeleton[] = "Objects/characters/humans/female/skeleton/female.chr";
 // A new fitting gives the cached files a new name.
-constexpr char kFitVersion[] = "37";
+constexpr char kFitVersion[] = "38";
 
 // ICryPak by byte offset in its vtable: FOpen, FReadRaw, FGetSize, FClose, OpenPacks.
 constexpr std::size_t kPakOpen = 288;

@@ -136,6 +136,8 @@ constexpr int kOutlineEven = 4;
 constexpr float kWholeTurn = 6.2831853f;
 // Clothes go with the trunk whole up to this share of the way from the chest to the shoulders.
 constexpr float kUnderArms = 0.4f;
+// The waist lies this share of the way from the hips to the chest.
+constexpr float kWaistUp = 0.35f;
 // How far from the shoulder a sleeve goes with the arm whole, and how far before the hand it stops
 // to; and how far off the arm its skin lies at most (metres).
 constexpr float kShoulderEnds = 0.06f;
@@ -517,6 +519,8 @@ bool BodyField::build(const SkinFile& male_body, const std::vector<Joint>& her_j
     reaches_[kTrunk] = {(knee[2] - ankle[2]) / 2, (hips[2] + knee[2]) / 2 - ankle[2],
                         under_arms + (whole_of(kTrunk) - under_arms) * kUnderArms,
                         whole_of(kTrunk)};
+    skirt_loose_ = reaches_[kTrunk].whole;
+    waist_ = std::lerp(hips[2], chest[2], kWaistUp) - ankle[2];
   }
   for (const std::size_t side : {0, 1}) {
     const float arm = whole_of(kFirstArm + side);
@@ -1125,7 +1129,7 @@ float BodyField::Reach::share(float along) const {
 
 void BodyField::take_in(const Vec3& point, const Hold& hold, Worn worn, Vec3& place) const {
   const bool each_leg = worn == Worn::Hose || worn == Worn::Shoe;
-  const float close = worn == Worn::Hose ? settings_.hose_close : settings_.close;
+  const Cut cut = {worn == Worn::Hose ? settings_.hose_close : settings_.close, settings_.loose};
   const Vec3 before = place;
   const std::array<float, 2>& arm = hold.arm;
   const std::array<float, 2> leg = each_leg ? hold.leg : std::array<float, 2>{};
@@ -1136,16 +1140,17 @@ void BodyField::take_in(const Vec3& point, const Hold& hold, Worn worn, Vec3& pl
         her_outlines_[part].rings.empty()) {
       continue;
     }
-    const float share = parts[part] * reaches_[part].share(his_outlines_[part].seen(point)[2]);
+    const float along = his_outlines_[part].seen(point)[2];
+    const float share = parts[part] * reaches_[part].share(along);
     if (share > 0.0f) {
       Vec3 taken = before;
-      take_in(part, point, share, close, taken);
+      take_in(part, point, share, part == kTrunk && !each_leg ? skirt_cut(along) : cut, taken);
       place = plus(place, minus(taken, before), 1.0f);
     }
   }
 }
 
-void BodyField::take_in(std::size_t part, const Vec3& point, float share, float close,
+void BodyField::take_in(std::size_t part, const Vec3& point, float share, const Cut& cut,
                         Vec3& place) const {
   const Outline& his = his_outlines_[part];
   const Outline& hers = her_outlines_[part];
@@ -1160,7 +1165,7 @@ void BodyField::take_in(std::size_t part, const Vec3& point, float share, float 
   const float off = std::hypot(his_x, his_y) - Outline::radius(his_ring, his_x, his_y);
   const float now = std::hypot(x, y);
   const float wanted = Outline::radius(her_ring, x, y) +
-                       drawn_in(off, close, Outline::size(his_ring), Outline::size(her_ring));
+                       drawn_in(off, cut, Outline::size(his_ring), Outline::size(her_ring));
   if (now <= wanted) {
     return;
   }
@@ -1168,9 +1173,14 @@ void BodyField::take_in(std::size_t part, const Vec3& point, float share, float 
   place = plus(plus(place, hers.ways[0], x * by), hers.ways[1], y * by);
 }
 
-float BodyField::drawn_in(float off, float close, float his_size, float her_size) const {
-  const float over = std::max(off - close, 0.0f);
-  const float kept = std::clamp(off, 0.0f, close) + over * settings_.loose;
+BodyField::Cut BodyField::skirt_cut(float along) const {
+  const float drawn = fading(along, skirt_loose_, waist_);
+  return {settings_.close, std::lerp(1.0f, settings_.loose, drawn)};
+}
+
+float BodyField::drawn_in(float off, const Cut& cut, float his_size, float her_size) const {
+  const float over = std::max(off - cut.close, 0.0f);
+  const float kept = std::clamp(off, 0.0f, cut.close) + over * cut.loose;
   return std::max(kept * std::min(her_size / his_size, 1.0f), off - settings_.most_in);
 }
 
@@ -1183,7 +1193,7 @@ float BodyField::skirt_off(const Vec3& point, float off) const {
   const float along = his.seen(point)[2];
   // Her ring at the same share of the height.
   const float hers_along = along * float(hers.rings.size()) / float(his.rings.size());
-  const float wanted = drawn_in(off, settings_.close, Outline::size(his.at(along)),
+  const float wanted = drawn_in(off, skirt_cut(along), Outline::size(his.at(along)),
                                 Outline::size(hers.at(hers_along)));
   return off + (wanted - off) * reaches_[kTrunk].share(along);
 }

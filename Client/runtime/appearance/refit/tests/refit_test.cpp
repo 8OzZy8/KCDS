@@ -1249,27 +1249,35 @@ KCD2S_TEST(refit, a_scabbard_on_a_man_and_other_slots_still_follow_the_wearer) {
   KCD2S_CHECK(holds_of(piece)[0].sheath == 1.0f);
 }
 
-KCD2S_TEST(refit, a_loose_coat_is_drawn_in_at_the_hips_and_stays_wide_at_the_hem) {
+KCD2S_TEST(refit, a_loose_coat_is_drawn_in_at_the_waist_and_stays_wide_at_the_thighs) {
   const SkinFile his = trunk(0.16f, 0.0f);
   FieldSettings settings;
   settings.loose = 0.5f;
   BodyField field;
   KCD2S_CHECK(field.build(his, his.joints, his, settings));
-  const auto off_hips = [&](float off, std::size_t ring) {
+  constexpr std::size_t kWaistRing = 42;
+  constexpr std::size_t kHipRing = 30;
+  constexpr std::size_t kThighRing = 20;
+  const auto stands_off = [&](float off, std::size_t ring) {
     const SkinFile coat = trunk(0.16f, off);
     const std::vector<float> places =
         fit(coat, carry(coat.joints, his.joints), field, Worn::Clothes);
     return std::hypot(places[ring * 48 * 3], places[ring * 48 * 3 + 1]) - 0.16f;
   };
   // What is close stays; of the rest over it half is left, and no layer passes another.
-  KCD2S_CHECK(std::fabs(off_hips(0.012f, 30) - 0.012f) < 0.001f);
-  KCD2S_CHECK(std::fabs(off_hips(0.055f, 30) - 0.035f) < 0.001f);
-  KCD2S_CHECK(off_hips(0.055f, 30) > off_hips(0.05f, 30) + 0.002f);
-  KCD2S_CHECK(off_hips(0.055f, 3) > 0.053f);
+  KCD2S_CHECK(std::fabs(stands_off(0.012f, kWaistRing) - 0.012f) < 0.001f);
+  KCD2S_CHECK(std::fabs(stands_off(0.055f, kWaistRing) - 0.035f) < 0.001f);
+  KCD2S_CHECK(stands_off(0.055f, kWaistRing) > stands_off(0.05f, kWaistRing) + 0.002f);
+  // Over the hips it widens evenly to what it was, so the thighs have the room they had.
+  KCD2S_CHECK(stands_off(0.055f, kHipRing) > 0.040f);
+  KCD2S_CHECK(stands_off(0.055f, kHipRing) < 0.050f);
+  KCD2S_CHECK(stands_off(0.055f, kThighRing) > 0.053f);
+  KCD2S_CHECK(stands_off(0.055f, 3) > 0.053f);
   // A wide sleeve or a cloak comes only so much nearer.
-  KCD2S_CHECK(std::fabs(off_hips(0.12f, 30) - 0.08f) < 0.001f);
+  KCD2S_CHECK(std::fabs(stands_off(0.12f, kWaistRing) - 0.08f) < 0.001f);
   // What hangs from the belt lies on the skirt.
-  KCD2S_CHECK(std::fabs(field.skirt_off({0.2f, 0.0f, 1.0f}, 0.055f) - 0.035f) < 0.001f);
+  const float hung = field.skirt_off({0.2f, 0.0f, 1.0f}, 0.055f);
+  KCD2S_CHECK(std::fabs(hung - stands_off(0.055f, kHipRing)) < 0.001f);
 }
 
 namespace {
@@ -1335,11 +1343,11 @@ KCD2S_TEST(refit, hose_go_round_each_leg_and_a_skirt_round_both) {
   // Between the legs a skirt is stretched from one to the other, so in front it stands off that
   // line and is not drawn in to a hollow.
   SkinFile skirt = legs(0.08f, 0.0f);
-  skirt.positions = {0.0f, 0.12f, 0.75f, 0.0f, 0.09f, 0.75f};
+  skirt.positions = {0.0f, 0.12f, 0.85f, 0.0f, 0.09f, 0.85f};
   skirt.normals = {0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f};
   skirt.influences.resize(2);
   const std::vector<float> over = fit(skirt, carry(skirt.joints, his.joints), field, Worn::Clothes);
-  KCD2S_CHECK(std::fabs(over[1] - 0.1075f) < 0.001f);
+  KCD2S_CHECK(std::fabs(over[1] - 0.1175f) < 0.001f);
   KCD2S_CHECK(std::fabs(over[4] - 0.09f) < 0.001f);
 }
 

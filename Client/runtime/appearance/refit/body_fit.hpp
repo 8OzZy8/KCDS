@@ -25,9 +25,10 @@
 // shorter and thinner than his and her joints there lie farther apart: what goes round it takes its
 // size, so that a collar leaves as much of it bare as on him. Round her slimmer trunk and arms a
 // coat that stood off as many centimetres as on him would look wide, so it stands off by their
-// size, and what is loose is drawn in as a woman's cut is: close at the waist and the hips, wide
-// again at the hem. Last, what came to lie inside her skin or barely off it is brought out, layers
-// in the order they had on him.
+// size, and what is loose is drawn in as a woman's cut is: close at the waist, wider over the
+// hips and as wide as it was from the middle of the thighs down, where the legs need the room.
+// Last, what came to lie inside her skin or barely off it is brought out, layers in the order they
+// had on him.
 #pragma once
 
 #include <array>
@@ -100,7 +101,8 @@ struct FieldSettings {
   // And this much more, as the clothes under it do not go quite the way it goes.
   float apart = 0.004f;
   // Cloth that stood farther off him than `close` keeps this share of what is over it: 1 leaves the
-  // cut as loose as it was. It never lets a layer pass another one.
+  // cut as loose as it was. A skirt keeps more and more of it from the waist down and all of it at
+  // the middle of the thighs. It never lets a layer pass another one.
   float close = 0.015f;
   float loose = 1.0f;
   // `close` of hose: they stay nearer to the leg, clear of the skirts drawn in over them.
@@ -271,13 +273,19 @@ class BodyField {
   // The trunk with both legs, the left arm, the right one, the left leg and the right one. Empty
   // where the body has none.
   static constexpr std::size_t kParts = 5;
+  // FieldSettings::close and ::loose at one place.
+  struct Cut {
+    float close = 0.0f;
+    float loose = 1.0f;
+  };
   static std::array<Outline, kParts> outlines_of(const Skin& body,
                                                  const std::vector<Joint>& joints);
-  void take_in(std::size_t part, const std::array<float, 3>& point, float share, float close,
+  void take_in(std::size_t part, const std::array<float, 3>& point, float share, const Cut& cut,
                std::array<float, 3>& place) const;
-  // What stood `off` him where the two outlines have these sizes, on her, where cloth up to `close`
-  // keeps its distance.
-  float drawn_in(float off, float close, float his_size, float her_size) const;
+  // What stood `off` him where the two outlines have these sizes, on her.
+  float drawn_in(float off, const Cut& cut, float his_size, float her_size) const;
+  // The cut of a skirt `along` his trunk.
+  Cut skirt_cut(float along) const;
 
   Cell cell_of(const std::array<float, 3>& point) const;
 
@@ -310,6 +318,9 @@ class BodyField {
     float share(float along) const;
   };
   std::array<Reach, kParts> reaches_;
+  // How far along his trunk a skirt is as loose as it was, and from where on drawn in whole.
+  float skirt_loose_ = 0.0f;
+  float waist_ = 0.0f;
   // The way each of his vertices goes with her joints, and the same thinned out.
   std::vector<std::array<float, 3>> carried_;
   std::vector<std::array<float, 3>> patch_points_;
